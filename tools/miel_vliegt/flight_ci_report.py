@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ci"))
 
 from flight_ci_compare import (  # noqa: E402
+    layout_summary,
     matches,
     parse_native,
     parse_web,
@@ -28,6 +29,7 @@ from flight_ci_compare import (  # noqa: E402
     similarity,
     split_jobs,
     telemetry_summary,
+    tour_verdict,
 )
 
 REPO = "meneerkrabs/miel-flight-x86"
@@ -149,6 +151,10 @@ def web_section(jobs: dict[str, dict], info: dict | None) -> tuple[list[str], li
         for label, counts in web["features"].items():
             features["%s:%s" % (name, label)] = counts
             lines.append("- Kenmerken `%s`: %s" % (label, top(counts, 4)))
+        for label, lay in web["layouts"].items():
+            lines.append("- Layout `%s`: `%s`" % (label, json.dumps(layout_summary(lay), sort_keys=True)))
+        if web["flight_numeric"]:
+            lines.append("- Numerieke toestand vlucht: `%s`" % json.dumps(web["flight_numeric"], sort_keys=True))
         if web["airborne"]:
             lines.append("- %s" % web["airborne"])
         if web["state"]:
@@ -173,41 +179,39 @@ def compare_section(native: dict | None, features: dict) -> tuple[list[str], lis
             ranked = matches(snap.get("classes") or {}, features)[:3]
             lines.append("| %s | %s |" % (snap.get("label"), "; ".join("%s %.3f" % (l, s) for l, s in ranked)))
     settled = [r for r in rows if str(r.get("label", "")).startswith("t")]
-    inside = {k: v for k, v in features.items() if k.endswith(":hangar_inside_entry")}
+    # One feature vector per web label: the airborne job visits every view, so prefer it.
+    flat = {}
+    for key in sorted(features, key=lambda k: (":airborne)" not in k, k)):
+        flat[key.split(":", 1)[1]] = features[key]
     lines.append("")
     lines.append("### Hangarherkenning na naamkeuze")
-    if settled and inside:
+    if settled and flat:
         last = settled[-1]
-        verdict = screen_verdict(last.get("classes"), inside, sorted(inside)[0])
-        lines.append(verdict_line("scherm na inloggen = web hangar binnen", verdict))
-        if verdict["status"] != "OVEREEN":
-            blockers.append("Het native scherm na de naamkeuze komt niet overeen met de web-hangar binnen (%s)." % verdict["detail"])
+        for expect in ("hangar_inside_entry", "hangar_outside_103_201"):
+            verdict = screen_verdict(last.get("classes"), flat, expect)
+            lines.append(verdict_line("scherm na inloggen = web %s" % expect, verdict))
+            if expect == "hangar_outside_103_201" and verdict["status"] != "OVEREEN":
+                blockers.append("Het native scherm na de naamkeuze komt niet overeen met een gemeten web-scherm (%s)." % verdict["detail"])
     else:
         lines.append("- **Hangarherkenning**: ONBESLIST — geen rustende native meting of geen web-hangarkenmerken.")
         blockers.append("Hangarherkenning onbeslist: metingen ontbreken.")
     lines.append("")
-    lines.append("### Selectie en slepen (pointerposities gedeeld met de web)")
+    lines.append("### Selectie en slepen (rondleiding met de pointerposities van de web)")
     by_label = {snap.get("label"): snap for snap in rows}
     settled_rows = [r for r in rows if str(r.get("label", "")).startswith("t")]
+    previous = settled_rows[-1] if settled_rows else None
     for probe in ((native or {}).get("observation", {}).get("pointer_probes") or []):
         label = probe["label"]
         after = by_label.get(label)
-        before = settled_rows[-1] if settled_rows else None
-        if probe.get("delivery") == "keyboard":
-            d = probe.get("delta") or 0
-            detail = ("zichtbare reactie (delta %d); betekenis onbewezen" % d) if probe.get("reacted") else ("geen zichtbare reactie (delta %d)" % d)
-            lines.append(verdict_line("toets %s" % label, {"status": "ONBESLIST", "detail": detail}))
+        if label.startswith("grid") or after is None:
             continue
-        if label.startswith("grid"):
-            continue
-        expected_label = {"shelf_xy": "hangar_shelf_197_216", "inside_xy": "hangar_inside_53_273"}.get(label)
-        expected = [k for k in features if k.endswith(":" + expected_label)] if expected_label else []
-        if after and reaction(before, after):
-            verdict = screen_verdict(after.get("classes"), {k: features[k] for k in expected} or features, expected[0] if expected else "x")
-            verdict["detail"] = "delta %d; %s" % (after.get("delta") or 0, verdict["detail"])
-        else:
-            verdict = {"status": "ONBESLIST", "detail": "geen zichtbare reactie (%s); relatieve aanwijzer of positie onbewezen" % ("delta %d" % (after.get("delta") or 0) if after else "geen meting")}
+        verdict = tour_verdict(label, after, previous, flat)
         lines.append(verdict_line("%s (%d,%d)" % (label, probe.get("x") or 0, probe.get("y") or 0), verdict))
+        if label == "door_400_240" and verdict["status"] != "OVEREEN":
+            blockers.append("De deurklik opent native geen met de web overeenkomende binnenkijker (%s)." % verdict["detail"])
+        if label == "shelf_xy" and verdict["status"] != "OVEREEN":
+            blockers.append("De plankenstand (selectie) is native nog niet overeenkomstig bewezen (%s)." % verdict["detail"])
+        previous = after
     grid = [p for p in ((native or {}).get("observation", {}).get("pointer_probes") or []) if p["label"].startswith("grid")]
     if grid:
         lines.append("")

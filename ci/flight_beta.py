@@ -26,6 +26,23 @@ STATE = (
     "()=>{const s=game.state.getCurrentState();return [game.state.current,!!s.crashed,"
     "!!s.cockpitMap,s.flightUnavailableReason||null]}"
 )
+# Public scene layout: key names, array lengths and identifier-like strings with their
+# numeric geometry, so the native probe can target the same spots with ordinary input.
+LAYOUT = (
+    "()=>{const s=game.state.getCurrentState(),o={keys:Object.keys(s).sort()};"
+    "for(const k of Object.keys(s)){const v=s[k];"
+    "if(Array.isArray(v)&&v.length&&typeof v[0]==='object'&&v[0]){"
+    "o[k]={len:v.length,items:v.slice(0,16).map(p=>{const q={};"
+    "for(const e of Object.keys(p)){const w=p[e];"
+    "if(typeof w==='number'&&isFinite(w))q[e]=Math.round(w*10)/10;"
+    "else if(typeof w==='string'&&w.length<24&&/^[A-Za-z0-9_-]+$/.test(w))q[e]=w;}return q;})}}}"
+    "return o}"
+)
+NUMERIC_STATE = (
+    "()=>{const s=game.state.getCurrentState(),o={keys:Object.keys(s).sort()};"
+    "for(const k of Object.keys(s)){const v=s[k];if(typeof v==='number'&&isFinite(v))o[k]=Math.round(v*100)/100}"
+    "return o}"
+)
 # Fixed ordinary keyboard holds, sampled every 250 ms; nothing is written to game state.
 SCRIPT = (("Shift", 3.0), ("ArrowDown", 1.5), ("ArrowUp", 1.5), ("ArrowLeft", 0.9), (None, 2.0))
 
@@ -171,6 +188,11 @@ def features(page, label):
     return counts
 
 
+def layout(page, label):
+    """Publish the public scene layout (keys, lengths, numeric geometry) of the current state."""
+    report("Layout " + label + " " + json.dumps(page.evaluate(LAYOUT), sort_keys=True))
+
+
 def hangar(page):
     page.wait_for_function(
         "game.state.current==='flight_hangar' && game.state.getCurrentState().currentView==='inside'",
@@ -178,6 +200,7 @@ def hangar(page):
     )
     page.wait_for_timeout(2000)
     features(page, "hangar_inside_entry")
+    layout(page, "hangar_inside")
     for x, y, view in [
         (197, 216, "shelf"),
         (53, 273, "inside"),
@@ -192,6 +215,8 @@ def hangar(page):
         )
         report("Hangar UI: " + view)
         features(page, "hangar_%s_%d_%d" % (view, x, y))
+        if view == "shelf":
+            layout(page, "hangar_shelf")
 
 
 def telemetry(page):
@@ -245,6 +270,7 @@ def flight(page):
     )
     a = page.evaluate(SAMPLE)
     report("Airborne numeric fields: " + json.dumps(page.evaluate(NUMERIC), sort_keys=True))
+    report("Flight state numeric: " + json.dumps(page.evaluate(NUMERIC_STATE), sort_keys=True))
     features(page, "airborne_start")
     rows = telemetry(page)
     report("Flight state after script: " + json.dumps(page.evaluate(STATE)))
