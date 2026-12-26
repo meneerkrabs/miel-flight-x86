@@ -19,6 +19,7 @@ public static class GameScreen {
   [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h,IntPtr dc);
   [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc,int x,int y);
   public static int clientWidth,clientHeight,colors,changed;
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int id);
   public static IntPtr client;
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr insert,int x,int y,int w,int height,uint flags);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
@@ -26,8 +27,8 @@ public static class GameScreen {
   [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan,uint flags,UIntPtr extra);
   public static bool Active(int pid){int id;GetWindowThreadProcessId(client,out id);return id==pid&&client!=IntPtr.Zero&&client==GetForegroundWindow();}
   public static void Size(int pid){
-    if(!Active(pid)||clientWidth!=640||clientHeight!=457)return;
-    Rect r;if(GetWindowRect(client,out r))SetWindowPos(client,IntPtr.Zero,0,0,r.r-r.l,r.b-r.t+23,6);
+    if(!Active(pid)||clientWidth!=640||clientHeight<430||clientHeight>=480)return;
+    Rect r;if(GetWindowRect(client,out r))SetWindowPos(client,IntPtr.Zero,0,0,r.r-r.l,r.b-r.t+480-clientHeight,6);
   }
   public static void Tap(int pid,byte key,byte scan){
     if(!Active(pid))throw new Exception("focus");
@@ -108,4 +109,23 @@ for ($i=0; $i -lt 4; $i++) {
   [GameScreen]::Measure($GameProcess.Id)
   if ($GameProcess.WaitForExit(650)) {throw 'late exit'}
 }
-@{client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause}
+$events+=[GameScreen]::Scene()
+if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dialogs -eq 0) {
+  if ([GameScreen]::Scene() -eq 'unknown') {
+    [GameScreen]::Tap($GameProcess.Id,27,1)
+    Start-Sleep -Seconds 4
+    [GameScreen]::Measure($GameProcess.Id)
+    $events+=[GameScreen]::Scene()
+  }
+  if ([GameScreen]::Scene() -eq 'login_candidate') {
+    [GameScreen]::Tap($GameProcess.Id,81,16)
+    [GameScreen]::Tap($GameProcess.Id,65,30)
+    [GameScreen]::Tap($GameProcess.Id,13,28)
+    Start-Sleep -Seconds 6
+    [GameScreen]::Measure($GameProcess.Id)
+    $events+=[GameScreen]::Scene()
+  }
+}
+$GameProcess.Refresh()
+if ($GameProcess.HasExited) {throw 'process ended'}
+@{desktop_height=[GameScreen]::GetSystemMetrics(1);visual_candidates=$events;client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause}

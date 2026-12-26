@@ -171,6 +171,9 @@ jobs:
               & ./ci/audio-host.ps1 -PrivateDir $private
             }
             Write-Output ('Audio output count: ' + [Flight.Devices]::waveOutGetNumDevs())
+            if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
+              try { Set-DisplayResolution -Width 1280 -Height 1024 -Force -ErrorAction Stop | Out-Null } catch { Write-Output 'No alternate display mode' }
+            }
             $stage = 'native-startup'
             $process = Start-Process -FilePath $game.FullName -WorkingDirectory $gameDir `
               -PassThru -ErrorAction Stop
