@@ -68,6 +68,7 @@ def run():
     pw = os.environ.pop("MIEL_BETA_PASSWORD", "")
     ref = reference()
     stage = "browser"
+    print("Stage: " + stage, flush=True)
     try:
         with sync_playwright() as api:
             browser = api.chromium.launch(
@@ -114,20 +115,24 @@ def run():
 
             page.on("response", capture)
             stage = "site"
+            print("Stage: " + stage, flush=True)
             page.goto(URL, wait_until="domcontentloaded")
             if page.url.split("?")[0] == URL + "login.html":
                 stage = "beta-login"
+                print("Stage: " + stage, flush=True)
                 if not pw:
                     raise ValueError()
                 page.locator("#password").fill(pw)
                 page.locator("#login-form button").click()
                 page.wait_for_url(URL, timeout=20000)
             stage = "menu"
+            print("Stage: " + stage, flush=True)
             page.wait_for_function(
                 "window.game?.state?.current==='menu'", timeout=60000
             )
             report("Browser: menu reached; fresh isolated context, audio disabled.")
             stage = "bundle"
+            print("Stage: " + stage, flush=True)
             body = bundles[-1].body()
             report("Deployed bundle SHA256: " + hashlib.sha256(body).hexdigest())
             diff = compare(ref, extract(body.decode()))
@@ -140,18 +145,21 @@ def run():
                 )
             )
             stage = "scene interfaces"
+            print("Stage: " + stage, flush=True)
             ok = page.evaluate(
                 """()=>{const s=game.state.states;return !!(s.flight_hangar&&s.flight_mygghanget&&s.flight_world&&typeof s.flight_world.getParitySnapshot==='function')}"""
             )
             if not ok:
                 raise ValueError()
             stage = "profile"
+            print("Stage: " + stage, flush=True)
             page.locator("input:visible").first.fill("QAproef")
             page.keyboard.press("Enter")
             page.wait_for_function(
                 "game.state.current==='garage' && !!game.mulle.user", timeout=60000
             )
             stage = "world selector"
+            print("Stage: " + stage, flush=True)
             page.wait_for_timeout(3200)
             page.keyboard.press("w")
             page.wait_for_function("game.state.current==='worldselect'", timeout=12000)
@@ -162,6 +170,7 @@ def run():
             )
             if unlocked:
                 stage = "hangar"
+                print("Stage: " + stage, flush=True)
                 box = page.locator("canvas").first.bounding_box()
                 page.mouse.click(
                     box["x"] + box["width"] * 316 / 640,
@@ -174,7 +183,8 @@ def run():
                 report("Flight entry: " + page.evaluate("game.state.current"))
             browser.close()
             return int(bool(diff))
-    except Exception:
+    except Exception as error:
+        print(type(error).__name__)
         report("FAILED at " + stage)
         return 1
     finally:
