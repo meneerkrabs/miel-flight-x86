@@ -26,9 +26,14 @@ public static class GameScreen {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan,uint flags,UIntPtr extra);
   public static bool Active(int pid){int id;GetWindowThreadProcessId(client,out id);return id==pid&&client!=IntPtr.Zero&&client==GetForegroundWindow();}
+  [DllImport("user32.dll",EntryPoint="GetWindowLongW")] static extern int Style(IntPtr h,int index);
+  [DllImport("user32.dll",EntryPoint="SetWindowLongW")] static extern int Style(IntPtr h,int index,int style);
   public static void Size(int pid){
     if(!Active(pid)||clientWidth!=640||clientHeight<430||clientHeight>=480)return;
-    Rect r;if(GetWindowRect(client,out r))SetWindowPos(client,IntPtr.Zero,0,0,r.r-r.l,r.b-r.t+480-clientHeight,6);
+    if(GetSystemMetrics(1)==480){
+      Style(client,-16,Style(client,-16)&~0x00C40000);
+      SetWindowPos(client,IntPtr.Zero,0,0,640,480,0x24);
+    } else {Rect r;if(GetWindowRect(client,out r))SetWindowPos(client,IntPtr.Zero,0,0,r.r-r.l,r.b-r.t+480-clientHeight,6);}
   }
   public static void Tap(int pid,byte key,byte scan){
     if(!Active(pid))throw new Exception("focus");
@@ -113,7 +118,7 @@ $events+=[GameScreen]::Scene()
 if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dialogs -eq 0) {
   if ([GameScreen]::Scene() -eq 'unknown') {
     [GameScreen]::Tap($GameProcess.Id,27,1)
-    Start-Sleep -Seconds 4
+    Start-Sleep -Seconds 10
     [GameScreen]::Measure($GameProcess.Id)
     $events+=[GameScreen]::Scene()
   }
