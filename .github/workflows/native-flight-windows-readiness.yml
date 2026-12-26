@@ -11,7 +11,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
       - name: Probe private game extraction without an artifact
         shell: pwsh
         env:
@@ -168,7 +170,9 @@ jobs:
             $windowPresent = $alive -and ($process.MainWindowHandle -ne 0)
             $nativeExitCode = if ($alive) { $null } else { $process.ExitCode }
             if (-not $alive) { throw 'original process exited early' }
-            $finalResult = @{status='NATIVE_STARTUP_DIAGNOSTIC_ONLY';
+            $stage = 'window-observation'
+            $screen = & ./ci/window.ps1 -GameProcess $process
+            $finalResult = @{status='NATIVE_STARTUP_DIAGNOSTIC_ONLY'; observation=$screen;
               iso_sha256_matched=$true; executable_sha256_matched=$true;
               cd_mounted=$cdMounted; process_alive_after_15s=$alive;
               window_present=$windowPresent; artifact_count=0}
@@ -218,3 +222,4 @@ jobs:
           }
           $finalResult | ConvertTo-Json -Compress | Write-Output
           if ($finalResult.status -eq 'FAIL') { exit 1 }
+          if ($finalResult.observation.dialogs -gt 0 -or $finalResult.observation.game_sized_clients -lt 1) { exit 2 }
