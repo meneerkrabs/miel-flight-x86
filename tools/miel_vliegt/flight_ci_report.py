@@ -150,6 +150,9 @@ def web_section(jobs: dict[str, dict], info: dict | None) -> tuple[list[str], li
         if web["failed_at"]:
             blockers.append("Web %s faalde bij stage '%s'." % (name, web["failed_at"]))
             lines.append("- **Gefaald bij stage `%s`**" % web["failed_at"])
+        for missed in web.get("missed_transitions", []):
+            blockers.append("Web %s: hangarovergang gemist: %s." % (name, missed))
+            lines.append("- **Overgang gemist**: %s" % missed)
         for label, counts in web["features"].items():
             features["%s:%s" % (name, label)] = counts
             lines.append("- Kenmerken `%s`: %s" % (label, top(counts, 4)))

@@ -72,6 +72,8 @@ def parse_web(text):
         m = FAILED.search(line)
         if m:
             out["failed_at"] = m.group(1)
+        elif line.startswith("Hangar UI: expected"):
+            out.setdefault("missed_transitions", []).append(line[len("Hangar UI: "):])
     return out
 
 
