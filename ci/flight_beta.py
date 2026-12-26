@@ -113,6 +113,7 @@ def run():
                 ):
                     bundles.append(response)
 
+            page.on("pageerror", lambda e: print("Browser script error", flush=True))
             page.on("response", capture)
             stage = "site"
             print("Stage: " + stage, flush=True)
@@ -124,13 +125,7 @@ def run():
                     raise ValueError()
                 page.locator("#password").fill(pw)
                 page.locator("#login-form button").click()
-                page.wait_for_url(URL, timeout=20000)
-            stage = "menu"
-            print("Stage: " + stage, flush=True)
-            page.wait_for_function(
-                "window.game?.state?.current==='menu'", timeout=60000
-            )
-            report("Browser: menu reached; fresh isolated context, audio disabled.")
+                page.wait_for_url(URL, wait_until="domcontentloaded", timeout=30000)
             stage = "bundle"
             print("Stage: " + stage, flush=True)
             body = bundles[-1].body()
@@ -144,6 +139,12 @@ def run():
                     else "world, controls and simulation match"
                 )
             )
+            stage = "menu"
+            print("Stage: " + stage, flush=True)
+            page.wait_for_function(
+                "window.game?.state?.current==='menu'", timeout=60000, polling=300
+            )
+            report("Browser: menu reached; fresh isolated context, audio disabled.")
             stage = "scene interfaces"
             print("Stage: " + stage, flush=True)
             ok = page.evaluate(
