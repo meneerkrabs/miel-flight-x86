@@ -38,6 +38,8 @@ public static class GameScreen {
           else if(text.Contains("direct3d")||text.Contains("directdraw")||text.Contains("video"))cause="DISPLAY";
           else if(text.Contains("cd-rom")||text.Contains("disc"))cause="MEDIA";
           return true;},IntPtr.Zero);
+        width=r.r;height=r.b;children=n;labels=hw+sw;editCount=edits;
+        if(r.r==318 && r.b==140 && n==3 && edits==1 && hw==1 && sw==1){software=choice;cause="RENDERER_CHOICE";}
       } else if(r.r>=640 && r.b>=480) surfaces++;
       return true;},IntPtr.Zero);
   }
