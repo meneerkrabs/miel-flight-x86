@@ -234,11 +234,14 @@ def compare_section(native: dict | None, features: dict, hotspots: list | None =
         lines.append("| web klik | web reactie | native reactie | oordeel |")
         lines.append("|---|---|---|---|")
         probes = {p.get("label"): p for p in ((native or {}).get("observation", {}).get("pointer_probes") or [])}
+        order = [r.get("label") for r in rows]
         for h in hotspots:
             label = {"door": "door_%d_%d" % (h["x"], h["y"]), "shelf": ("shelf_xy" if (h["x"], h["y"]) == (197, 216) else "shelf_%d_%d" % (h["x"], h["y"]))}.get(h["label"], h["label"])
-            label = "door_400_240" if (h["label"], h["x"], h["y"]) == ("door", 400, 240) else label
+            label = {(103, 201): "outside_xy", (400, 240): "door_400_240", (454, 168): "door_454_168"}.get((h["x"], h["y"]), label)
             probe = probes.get(label)
-            verdict = hotspot_verdict(h, probe, by_label.get(label), flat)
+            index = order.index(label) if label in order else None
+            before = rows[index - 1] if index else None
+            verdict = hotspot_verdict(h, probe, by_label.get(label), flat, before)
             native_txt = "niet gemeten op dit punt" if not probe else ("delta %d%s" % (probe.get("delta") or 0, "" if probe.get("reacted") else " (geen reactie)"))
             lines.append("| %s (%d,%d) | %s -> %s | %s | **%s** — %s |" % (
                 h["label"], h["x"], h["y"], h["before"], h["after"], native_txt, verdict["status"], verdict["detail"]))

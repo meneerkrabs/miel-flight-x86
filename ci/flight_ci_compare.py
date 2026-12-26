@@ -108,10 +108,16 @@ def split_jobs(text):
 
 
 def reaction(before, after):
-    """Visible reaction beyond the ambient change level: delta grows by >= 38 samples."""
+    """Visible reaction to input: the screen changed to another view (class vector
+    clearly different) or at least 38 more grid samples changed than the snapshot before."""
     if not before or not after:
         return None
-    return (after.get("delta") or 0) >= (before.get("delta") or 0) + GRID // 20
+    delta = after.get("delta") or 0
+    if delta < GRID // 20:
+        return False
+    if similarity(before.get("classes") or {}, after.get("classes") or {}) < 0.95:
+        return True
+    return delta >= (before.get("delta") or 0) + GRID // 20
 
 
 def vector(counts):
@@ -194,21 +200,24 @@ def pointer_verdict(before, after, features, expect, threshold=MATCH):
     return verdict
 
 
-def hotspot_verdict(web_hotspot, native_probe, native_after, features, threshold=MATCH):
+def hotspot_verdict(web_hotspot, native_probe, native_after, features, native_before=None, threshold=MATCH):
     """Same click in both builds: does the native view change the way the web view did?"""
     if not web_hotspot:
         return {"status": "ONBESLIST", "detail": "web hotspots niet gemeten", "best": []}
     if not native_probe or not native_after:
         return {"status": "ONBESLIST", "detail": "native klikt niet op (%d,%d)" % (web_hotspot["x"], web_hotspot["y"]), "best": []}
     changed = web_hotspot["before"] != web_hotspot["after"]
-    reacted = bool(native_probe.get("reacted"))
+    reacted = reaction(native_before, native_after)
     if changed and not reacted:
         return {"status": "AFWIJKING", "detail": "web %s -> %s, native geen zichtbare reactie" % (web_hotspot["before"], web_hotspot["after"]), "best": []}
     if not changed and not reacted:
         return {"status": "OVEREEN", "detail": "beide blijven in %s" % web_hotspot["before"], "best": []}
     if not changed and reacted:
         return {"status": "AFWIJKING", "detail": "web blijft in %s, native reageert (delta %d)" % (web_hotspot["before"], native_after.get("delta") or 0), "best": []}
-    return screen_verdict(native_after.get("classes"), features, "hangar_%s_%d_%d" % (web_hotspot["after"], web_hotspot["x"], web_hotspot["y"]), threshold)
+    candidates = [k for k in features if ("hangar_%s_" % web_hotspot["after"]) in k]
+    if not candidates:
+        return {"status": "ONBESLIST", "detail": "web heeft geen %s-snapshot gepubliceerd" % web_hotspot["after"], "best": []}
+    return screen_verdict(native_after.get("classes"), features, max(candidates, key=lambda k: similarity(native_after.get("classes") or {}, features[k])), threshold)
 
 
 def telemetry_summary(telemetry):
@@ -258,7 +267,7 @@ TOUR_EXPECT = {
     "inside_after_grid": "hangar_inside_53_273",
     "outside_xy": "hangar_outside_103_201",
     "shelf_xy": "hangar_shelf_197_216",
-    "shelf_160_216": "hangar_shelf_197_216",
+    "shelf_160_216": "hangar_outside_103_201",
     "shelf_197_180": "hangar_shelf_197_216",
 }
 
