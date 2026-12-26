@@ -1,0 +1,49 @@
+name: Flight beta comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, ci/web-native-parity]
+    paths: ['ci/**', '.github/workflows/flight-beta.yml', 'content/miel_vliegt/**']
+  schedule:
+    - cron: '35 5 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: flight-beta-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-device:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Compile 32-bit Direct3D 7 capability probe
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars32.bat" || exit /b 1
+          cl /nologo /EHsc ci\device.cpp /Fe:probe.exe /link ddraw.lib dxguid.lib user32.lib
+      - name: Create real device and clear offscreen target (not gameplay)
+        shell: pwsh
+        run: |
+          .\probe.exe
+          $rc = $LASTEXITCODE
+          "Direct3D 7 x86 capability exit: $rc. No game launch or pixel comparison." >> $env:GITHUB_STEP_SUMMARY
+          exit $rc
+  web-contract:
+    if: github.repository == 'meneerkrabs/miel-flight-x86' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/ci/web-native-parity')
+    environment: miel-beta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Reject changed or ambiguous contracts
+        run: python3 -B -m unittest discover -s ci
+      - run: python3 -m venv "$RUNNER_TEMP/web" && "$RUNNER_TEMP/web/bin/pip" install --disable-pip-version-check playwright==1.56.0
+      - name: Compare live beta to static original reference
+        env:
+          MIEL_BETA_PASSWORD: ${{ secrets.MIEL_BETA_PASSWORD }}
+        run: '"$RUNNER_TEMP/web/bin/python" -B ci/flight_beta.py'
