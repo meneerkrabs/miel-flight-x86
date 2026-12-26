@@ -15,6 +15,25 @@ public static class GameScreen {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out Rect r);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h,uint m,IntPtr n,StringBuilder b,uint flags,uint timeout,out IntPtr result);
   public struct Rect {public int l,t,r,b;}
+  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h,IntPtr dc);
+  [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc,int x,int y);
+  public static int clientWidth,clientHeight,colors,changed;
+  public static IntPtr client;
+  static uint[] previous;
+  public static void Measure(int pid){
+    int id;GetWindowThreadProcessId(client,out id);if(id!=pid||client==IntPtr.Zero)return;
+    var dc=GetDC(client);if(dc==IntPtr.Zero)return;
+    try {
+      var palette=new System.Collections.Generic.HashSet<uint>();var sample=new uint[32*24];int delta=0;
+      for(int i=0;i<sample.Length;i++){
+        uint color=GetPixel(dc,(2*(i%32)+1)*clientWidth/64,(2*(i/32)+1)*clientHeight/48);
+        sample[i]=color;if(color==0xffffffff)continue;
+        palette.Add(color);if(previous!=null && previous[i]!=color)delta++;
+      }
+      colors=Math.Max(colors,palette.Count);changed=Math.Max(changed,delta);previous=sample;
+    } finally {ReleaseDC(client,dc);}
+  }
   public static int dialogs, surfaces, windows;
   public static string cause="NONE";
   public static int width,height,children,labels,editCount; public static IntPtr hardware;
@@ -40,7 +59,10 @@ public static class GameScreen {
           return true;},IntPtr.Zero);
         width=r.r;height=r.b;children=n;labels=hw+sw;editCount=edits;
         if(r.r==318 && r.b==140 && n==3 && edits==1 && hw==1 && sw==1){hardware=choice;cause="RENDERER_CHOICE";}
-      } else if(r.r>=640 && r.b>=480) surfaces++;
+      } else {
+        if(r.r>=640 && r.b>=480) surfaces++;
+        if(r.r*r.b>clientWidth*clientHeight){client=h;clientWidth=r.r;clientHeight=r.b;}
+      }
       return true;},IntPtr.Zero);
   }
 }
@@ -55,4 +77,8 @@ if ([GameScreen]::dialogs -eq 1 -and [GameScreen]::cause -eq 'RENDERER_CHOICE') 
   if ($exited) {return @{dialogs=0;game_sized_clients=0;hardware_selected=$selected;exit_code=$GameProcess.ExitCode}}
   [GameScreen]::Scan($GameProcess.Id)
 }
-@{hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause}
+for ($i=0; $i -lt 4; $i++) {
+  [GameScreen]::Measure($GameProcess.Id)
+  if ($GameProcess.WaitForExit(650)) {throw 'late exit'}
+}
+@{client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause}
