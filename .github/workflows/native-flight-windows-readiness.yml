@@ -231,4 +231,4 @@ jobs:
           }
           $finalResult | ConvertTo-Json -Compress | Write-Output
           if ($finalResult.status -eq 'FAIL') { exit 1 }
-          if ($finalResult.observation.dialogs -gt 0 -or $finalResult.observation.game_sized_clients -lt 1) { exit 2 }
+          if ($finalResult.observation.dialogs -gt 0 -or $finalResult.observation.game_sized_clients -lt 1 -or $finalResult.observation.sample_colors -lt 16 -or -not $finalResult.observation.hardware_selected) { exit 2 }

@@ -20,6 +20,30 @@ public static class GameScreen {
   [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc,int x,int y);
   public static int clientWidth,clientHeight,colors,changed;
   public static IntPtr client;
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr insert,int x,int y,int w,int height,uint flags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan,uint flags,UIntPtr extra);
+  public static bool Active(int pid){int id;GetWindowThreadProcessId(client,out id);return id==pid&&client!=IntPtr.Zero&&client==GetForegroundWindow();}
+  public static void Size(int pid){
+    if(!Active(pid)||clientWidth!=640||clientHeight!=457)return;
+    Rect r;if(GetWindowRect(client,out r))SetWindowPos(client,IntPtr.Zero,0,0,r.r-r.l,r.b-r.t+23,6);
+  }
+  public static void Tap(int pid,byte key,byte scan){
+    if(!Active(pid))throw new Exception("focus");
+    keybd_event(key,scan,0,UIntPtr.Zero);System.Threading.Thread.Sleep(150);keybd_event(key,scan,2,UIntPtr.Zero);
+  }
+  public static string Scene(){
+    if(previous==null)return "unknown";
+    int blue=0,green=0,orange=0;
+    for(int i=0;i<previous.Length;i++){
+      int x=i%32,y=i/32;uint c=previous[i];int r=(int)(c&255),g=(int)((c>>8)&255),b=(int)((c>>16)&255);
+      if(b>190&&b>r+25&&g>150)blue++;
+      if(x<8&&y>=6&&y<=14&&g>r+12&&g>b+10)green++;
+      if(x>=9&&x<27&&y>=7&&y<14&&r>g+22&&r>b+30)orange++;
+    }
+    return blue>310?"login_candidate":green>24&&orange>30?"barn_candidate":"unknown";
+  }
   static uint[] previous;
   public static void Measure(int pid){
     int id;GetWindowThreadProcessId(client,out id);if(id!=pid||client==IntPtr.Zero)return;
@@ -77,6 +101,9 @@ if ([GameScreen]::dialogs -eq 1 -and [GameScreen]::cause -eq 'RENDERER_CHOICE') 
   if ($exited) {return @{dialogs=0;game_sized_clients=0;hardware_selected=$selected;exit_code=$GameProcess.ExitCode}}
   [GameScreen]::Scan($GameProcess.Id)
 }
+[GameScreen]::Size($GameProcess.Id)
+[GameScreen]::Scan($GameProcess.Id)
+$events=@()
 for ($i=0; $i -lt 4; $i++) {
   [GameScreen]::Measure($GameProcess.Id)
   if ($GameProcess.WaitForExit(650)) {throw 'late exit'}

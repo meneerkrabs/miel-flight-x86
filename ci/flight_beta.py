@@ -65,9 +65,10 @@ def report(line):
 def profile(raw):
     if not raw:
         return None
-    if (
-        hashlib.sha256(raw.encode()).hexdigest()
-        != "5de90e865da2cf62d5b07c3fd7b7e06e67eba43e3a2c97d92fcb45cd48231846"
+    if hashlib.sha256(raw.encode()).hexdigest() != (
+        "2a4ffee4d5ab334c9811190b73a8f2fdd2362c1dd1bbc4587e6d1fe853402f59"
+        if os.getenv("REQUIRE_FIXTURE") == "airborne"
+        else "5de90e865da2cf62d5b07c3fd7b7e06e67eba43e3a2c97d92fcb45cd48231846"
     ):
         raise ValueError("fixture mismatch")
     doc = json.loads(raw)
@@ -113,6 +114,41 @@ def hangar(page):
         report("Hangar UI: " + view)
 
 
+def flight(page):
+    import math
+
+    click(page, 103, 201)
+    page.wait_for_function("game.state.getCurrentState().currentView==='outside'")
+    click(page, 589, 323)
+    page.wait_for_function(
+        "game.state.current==='flight_mygghanget'&&game.state._created&&!game.load.isLoading",
+        timeout=40000,
+    )
+    report("Hangar to airfield confirmed.")
+    page.keyboard.press("Shift")
+    page.wait_for_function(
+        "game.state.current==='flight_world'&&game.state._created&&!game.load.isLoading&&!!game.state.getCurrentState().flight",
+        timeout=50000,
+    )
+    sample = """()=>{const s=game.state.getCurrentState(),f=s.flight;if(s.crashed||s.flightUnavailableReason||s.cockpitMap)return null;return [f.x,f.z,f.y,f.heading]}"""
+    a = page.evaluate(sample)
+    page.keyboard.down("ArrowLeft")
+    try:
+        page.wait_for_timeout(900)
+    finally:
+        page.keyboard.up("ArrowLeft")
+    b = page.evaluate(sample)
+    if not a or not b or not all(math.isfinite(x) for x in a + b):
+        raise ValueError("flight state")
+    distance = math.dist(a[:2], b[:2])
+    turn = math.remainder(b[3] - a[3], math.tau)
+    if distance < 1 or turn >= -0.001:
+        raise ValueError("motion")
+    report(
+        f"Airborne: horizontal displacement {distance:.2f}; left turn {turn:.4f} rad. Web only."
+    )
+
+
 def run():
     from playwright.sync_api import sync_playwright
 
@@ -121,7 +157,7 @@ def run():
     ref = reference()
     stage = "browser"
     print("Stage: " + stage, flush=True)
-    if os.getenv("REQUIRE_FIXTURE") == "regression" and not saved:
+    if os.getenv("REQUIRE_FIXTURE") in ("regression", "airborne") and not saved:
         return 1
     try:
         with sync_playwright() as api:
@@ -263,6 +299,8 @@ def run():
                     if page.evaluate("game.state.current==='flight_intro'"):
                         click(page, 320, 240)
                     hangar(page)
+                    if os.getenv("REQUIRE_FIXTURE") == "airborne":
+                        flight(page)
             browser.close()
             return int(bool(diff))
     except Exception as error:

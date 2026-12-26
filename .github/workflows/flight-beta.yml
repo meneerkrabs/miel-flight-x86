@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [fresh, regression]
+        profile: [fresh, regression, airborne]
     if: github.repository == 'meneerkrabs/miel-flight-x86' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/ci/native-evidence')
     environment: miel-beta
     runs-on: ubuntu-24.04
@@ -51,7 +51,7 @@ jobs:
       - run: python3 -m venv "$RUNNER_TEMP/web" && "$RUNNER_TEMP/web/bin/pip" install --disable-pip-version-check playwright==1.66.1
       - name: Compare live beta to static original reference
         env:
-          MIEL_FLIGHT_FIXTURE: ${{ matrix.profile == 'regression' && secrets.MIEL_FLIGHT_FIXTURE || '' }}
+          MIEL_FLIGHT_FIXTURE: ${{ matrix.profile == 'airborne' && secrets.MIEL_AIRBORNE_FIXTURE || matrix.profile == 'regression' && secrets.MIEL_FLIGHT_FIXTURE || '' }}
           REQUIRE_FIXTURE: ${{ matrix.profile }}
           MIEL_BETA_PASSWORD: ${{ secrets.MIEL_BETA_PASSWORD }}
-        run: 'timeout -k 5 155 "$RUNNER_TEMP/web/bin/python" -Bu ci/flight_beta.py'
+        run: 'timeout -k 5 255 "$RUNNER_TEMP/web/bin/python" -Bu ci/flight_beta.py'
