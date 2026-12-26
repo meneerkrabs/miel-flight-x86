@@ -7,6 +7,66 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1] / "content/miel_vliegt"
 URL = "https://mielmonteur.nl/"
 KEYS = ("world", "controls", "simulation")
+# Coarse colour classes over a 32x24 grid of the 640x480 canvas. The native
+# probe (ci/window.ps1) classifies the same grid with the same thresholds, so
+# both sides publish counts only, never pixels.
+CLASSES = ("black", "white", "grey", "red", "orange", "yellow", "brown", "green", "blue", "invalid")
+GRID = 32 * 24
+SAMPLE = (
+    "()=>{const s=game.state.getCurrentState(),f=s.flight;"
+    "if(!f||s.crashed||s.flightUnavailableReason||s.cockpitMap)return null;"
+    "return [f.x,f.z,f.y,f.heading]}"
+)
+NUMERIC = (
+    "()=>{const f=game.state.getCurrentState().flight;const o={};"
+    "for(const k of Object.keys(f)){const v=f[k];"
+    "if(typeof v==='number'&&isFinite(v))o[k]=Math.round(v*100)/100}return o}"
+)
+STATE = (
+    "()=>{const s=game.state.getCurrentState();return [game.state.current,!!s.crashed,"
+    "!!s.cockpitMap,s.flightUnavailableReason||null]}"
+)
+# Fixed ordinary keyboard holds, sampled every 250 ms; nothing is written to game state.
+SCRIPT = (("Shift", 3.0), ("ArrowDown", 1.5), ("ArrowUp", 1.5), ("ArrowLeft", 0.9), (None, 2.0))
+
+
+def classify(r, g, b):
+    mx, mn = max(r, g, b), min(r, g, b)
+    if mx < 48:
+        return "black"
+    if mn > 220:
+        return "white"
+    if mx - mn < 28:
+        return "grey"
+    if b >= r and b >= g:
+        return "blue"
+    if g >= r and g >= b:
+        return "green"
+    if 100 * g >= 72 * r and 100 * b <= 60 * g:
+        return "yellow"
+    if r > 150 and 45 * r <= 100 * g <= 85 * r and 100 * b <= 55 * g:
+        return "orange"
+    if r < 170 and 100 * g <= 72 * r and 100 * b <= 75 * g and r - g > 25:
+        return "brown"
+    return "red"
+
+
+def grid_counts(pixels):
+    counts = dict.fromkeys(CLASSES, 0)
+    for r, g, b in pixels:
+        counts[classify(r, g, b)] += 1
+    return counts
+
+
+def sample_pixels(image, box):
+    """Pixel centres of the same 32x24 grid the native probe reads."""
+    x0, y0, w, h = box
+    return [
+        image.getpixel(
+            (int(x0 + (2 * (i % 32) + 1) * w / 64), int(y0 + (2 * (i // 32) + 1) * h / 48))
+        )[:3]
+        for i in range(GRID)
+    ]
 
 
 def reference():
@@ -93,12 +153,31 @@ def click(page, x, y):
     page.wait_for_timeout(1200)
 
 
+def features(page, label):
+    """Publish colour-class counts of the current canvas; the image is discarded."""
+    try:
+        import io
+
+        from PIL import Image
+    except ImportError:
+        report("Features " + label + ": unavailable")
+        return None
+    box = page.locator("canvas").first.bounding_box()
+    image = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+    counts = grid_counts(
+        sample_pixels(image, (box["x"], box["y"], box["width"], box["height"]))
+    )
+    report("Features " + label + " " + json.dumps(counts, sort_keys=True))
+    return counts
+
+
 def hangar(page):
     page.wait_for_function(
         "game.state.current==='flight_hangar' && game.state.getCurrentState().currentView==='inside'",
         timeout=90000,
     )
     page.wait_for_timeout(2000)
+    features(page, "hangar_inside_entry")
     for x, y, view in [
         (197, 216, "shelf"),
         (53, 273, "inside"),
@@ -112,6 +191,37 @@ def hangar(page):
             timeout=7000,
         )
         report("Hangar UI: " + view)
+        features(page, "hangar_%s_%d_%d" % (view, x, y))
+
+
+def telemetry(page):
+    """Sample position every 250 ms under the fixed ordinary keyboard script."""
+    rows = []
+    clock = 0.0
+    held = None
+    try:
+        for key, seconds in SCRIPT:
+            if key:
+                page.keyboard.down(key)
+                held = key
+            end = clock + seconds
+            while clock < end - 1e-9:
+                page.wait_for_timeout(250)
+                clock = round(clock + 0.25, 2)
+                s = page.evaluate(SAMPLE)
+                if not s:
+                    rows.append([clock, None])
+                    break
+                rows.append([clock] + [round(float(v), 2) for v in s])
+            if key:
+                page.keyboard.up(key)
+                held = None
+            if rows and rows[-1][1] is None:
+                break
+    finally:
+        if held:
+            page.keyboard.up(held)
+    return rows
 
 
 def flight(page):
@@ -119,33 +229,39 @@ def flight(page):
 
     click(page, 103, 201)
     page.wait_for_function("game.state.getCurrentState().currentView==='outside'")
+    features(page, "hangar_outside_before_airfield")
     click(page, 589, 323)
     page.wait_for_function(
         "game.state.current==='flight_mygghanget'&&game.state._created&&!game.load.isLoading",
         timeout=40000,
     )
     report("Hangar to airfield confirmed.")
+    page.wait_for_timeout(1500)
+    features(page, "airfield")
     page.keyboard.press("Shift")
     page.wait_for_function(
         "game.state.current==='flight_world'&&game.state._created&&!game.load.isLoading&&!!game.state.getCurrentState().flight",
         timeout=50000,
     )
-    sample = """()=>{const s=game.state.getCurrentState(),f=s.flight;if(s.crashed||s.flightUnavailableReason||s.cockpitMap)return null;return [f.x,f.z,f.y,f.heading]}"""
-    a = page.evaluate(sample)
-    page.keyboard.down("ArrowLeft")
-    try:
-        page.wait_for_timeout(900)
-    finally:
-        page.keyboard.up("ArrowLeft")
-    b = page.evaluate(sample)
-    if not a or not b or not all(math.isfinite(x) for x in a + b):
+    a = page.evaluate(SAMPLE)
+    report("Airborne numeric fields: " + json.dumps(page.evaluate(NUMERIC), sort_keys=True))
+    features(page, "airborne_start")
+    rows = telemetry(page)
+    report("Flight state after script: " + json.dumps(page.evaluate(STATE)))
+    report("Telemetry " + json.dumps({"script": SCRIPT, "rows": rows}, separators=(",", ":")))
+    features(page, "airborne_end")
+    live = [r for r in rows if r[1] is not None]
+    if not a or len(live) < 2 or not all(math.isfinite(x) for r in live for x in r[1:]):
         raise ValueError("flight state")
+    b = live[-1][1:]
     distance = math.dist(a[:2], b[:2])
     turn = math.remainder(b[3] - a[3], math.tau)
+    climb = b[2] - a[2]
     if distance < 1 or turn >= -0.001:
         raise ValueError("motion")
     report(
-        f"Airborne: horizontal displacement {distance:.2f}; left turn {turn:.4f} rad. Web only."
+        "Airborne: horizontal displacement %.2f; net turn %.4f rad; altitude change %.2f; "
+        "samples %d/%d. Web only." % (distance, turn, climb, len(live), len(rows))
     )
 
 
@@ -239,6 +355,8 @@ def run():
                 "window.game?.state?.current==='menu'", timeout=60000, polling=300
             )
             report("Browser: menu reached; fresh isolated context, audio disabled.")
+            page.wait_for_timeout(1500)
+            features(page, "menu")
             stage = "scene interfaces"
             print("Stage: " + stage, flush=True)
             ok = page.evaluate(
@@ -264,6 +382,7 @@ def run():
                 "!game.load.isLoading&&game.state._created", timeout=60000
             )
             page.wait_for_timeout(3200)
+            features(page, "garage")
             page.keyboard.press("w")
             page.wait_for_function("game.state.current==='worldselect'", timeout=12000)
             unlocked = page.evaluate("game.mulle.user.flightUnlocked===true")
@@ -271,6 +390,8 @@ def run():
                 "Game: garage and world selector reached. Flight: "
                 + ("available" if unlocked else "LOCKED for a new profile")
             )
+            page.wait_for_timeout(1500)
+            features(page, "worldselect")
             if saved and not unlocked:
                 raise ValueError("save did not load")
             if unlocked:

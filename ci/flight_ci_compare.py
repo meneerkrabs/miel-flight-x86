@@ -1,0 +1,159 @@
+"""Compare numbers already published by the native and web flight probes.
+
+Nothing here reads pixels, secrets or game state. It only aligns the colour-class
+counts and timelines both probes print, and keeps every claim at the level the
+measurements support: absent or conflicting evidence stays explicitly undecided.
+"""
+
+import json
+import math
+import re
+
+from flight_beta import CLASSES, GRID
+
+FEATURE = re.compile(r"Features (\S+) (\{.*\})\s*$")
+TELEMETRY = re.compile(r"Telemetry (\{.*\})\s*$")
+NATIVE = re.compile(r'(\{"window_present".*\})\s*$')
+AIRBORNE = re.compile(r"(Airborne: .*)$")
+STATE = re.compile(r"Flight state after script: (\[.*\])\s*$")
+FAILED = re.compile(r"FAILED at (\S+)")
+# Minimum share of changed grid samples before a screen is said to have responded.
+RESPONSE_SAMPLES = GRID // 20
+MATCH = 0.95
+
+
+def parse_web(text):
+    """Collect published feature counts and flight telemetry from a web job log."""
+    out = {"features": {}, "telemetry": None, "airborne": None, "state": None, "failed_at": None}
+    for raw in text.splitlines():
+        line = raw.split("\t")[-1].strip()
+        m = FEATURE.search(line)
+        if m:
+            out["features"][m.group(1)] = json.loads(m.group(2))
+            continue
+        m = TELEMETRY.search(line)
+        if m:
+            out["telemetry"] = json.loads(m.group(1))
+            continue
+        m = AIRBORNE.search(line)
+        if m:
+            out["airborne"] = m.group(1)
+            continue
+        m = STATE.search(line)
+        if m:
+            out["state"] = json.loads(m.group(1))
+            continue
+        m = FAILED.search(line)
+        if m:
+            out["failed_at"] = m.group(1)
+    return out
+
+
+def parse_native(text):
+    """Return the final compressed JSON object of the native job log, if any."""
+    for raw in text.splitlines():
+        m = NATIVE.search(raw.rstrip())
+        if m:
+            try:
+                return json.loads(m.group(1))
+            except ValueError:
+                continue
+    return None
+
+
+def vector(counts):
+    return [float(counts.get(c, 0)) for c in CLASSES]
+
+
+def similarity(a, b):
+    """Cosine similarity of two class-count mappings in [0, 1]."""
+    va, vb = vector(a), vector(b)
+    na = math.sqrt(sum(x * x for x in va))
+    nb = math.sqrt(sum(x * x for x in vb))
+    if not na or not nb:
+        return 0.0
+    return sum(x * y for x, y in zip(va, vb)) / (na * nb)
+
+
+def dominant(counts):
+    return max(CLASSES, key=lambda c: counts.get(c, 0))
+
+
+def matches(counts, features):
+    """Web feature labels sorted by decreasing similarity to the given counts."""
+    return sorted(
+        ((label, round(similarity(counts, web), 4)) for label, web in features.items()),
+        key=lambda item: -item[1],
+    )
+
+
+def timeline(native):
+    """Flatten the native timeline into plain rows with the best web match added later."""
+    observation = (native or {}).get("observation") or {}
+    rows = []
+    for snap in observation.get("timeline") or []:
+        rows.append(
+            {
+                "label": snap.get("label"),
+                "scene": snap.get("scene"),
+                "delta": snap.get("delta"),
+                "distinct": snap.get("distinct"),
+                "dominant": dominant(snap.get("classes") or {}),
+                "classes": snap.get("classes") or {},
+            }
+        )
+    return rows
+
+
+def settled(rows):
+    """Last two snapshots: the screen state after any transition finished."""
+    return rows[-2:] if len(rows) >= 2 else rows
+
+
+def screen_verdict(counts, features, expect, threshold=MATCH):
+    """Three-valued verdict that a native screen equals the expected web screen."""
+    if not counts or not features:
+        return {"status": "ONBESLIST", "detail": "geen meetwaarden", "best": []}
+    ranked = matches(counts, features)
+    best_label, best = ranked[0]
+    expected = dict(ranked).get(expect)
+    if expected is None:
+        return {"status": "ONBESLIST", "detail": "verwachting niet gemeten", "best": ranked[:3]}
+    if expected >= threshold and best_label == expect:
+        return {"status": "OVEREEN", "detail": "cosinus %.3f met %s" % (expected, expect), "best": ranked[:3]}
+    if best >= threshold:
+        return {"status": "AFWIJKING", "detail": "lijkt op %s (%.3f), niet op %s (%.3f)" % (best_label, best, expect, expected), "best": ranked[:3]}
+    return {"status": "ONBESLIST", "detail": "geen web-scherm binnen de drempel (%.3f voor %s)" % (best, best_label), "best": ranked[:3]}
+
+
+def pointer_verdict(before, after, features, expect, threshold=MATCH):
+    """Did the shared pointer position change the native screen the way the web one does?"""
+    if not before or not after:
+        return {"status": "ONBESLIST", "detail": "geen meting rond de klik", "best": []}
+    delta = after.get("delta") or 0
+    if delta < RESPONSE_SAMPLES:
+        return {"status": "ONBESLIST", "detail": "geen zichtbare reactie (%d wijzigingen); invoeraflevering onbewezen" % delta, "best": []}
+    verdict = screen_verdict(after.get("classes"), features, expect, threshold)
+    verdict["detail"] = "reactie %d; %s" % (delta, verdict["detail"])
+    return verdict
+
+
+def telemetry_summary(telemetry):
+    """Plain numbers from the fixed web input script; no interpretation."""
+    if not telemetry:
+        return None
+    rows = [r for r in telemetry.get("rows") or [] if len(r) > 1 and r[1] is not None]
+    if len(rows) < 2:
+        return {"samples": len(rows), "status": "ONVOLLEDIG"}
+    first, last = rows[0], rows[-1]
+    turn = math.remainder(last[4] - first[4], math.tau)
+    return {
+        "samples": len(rows),
+        "total": len(telemetry.get("rows") or []),
+        "seconds": last[0] - first[0],
+        "displacement": round(math.dist(first[1:3], last[1:3]), 2),
+        "altitude_change": round(last[3] - first[3], 2),
+        "altitude_max": max(r[3] for r in rows),
+        "net_turn": round(turn, 4),
+        "status": "GEMETEN",
+    }

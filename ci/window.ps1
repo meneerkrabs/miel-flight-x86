@@ -43,6 +43,8 @@ public static class GameScreen {
   [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code,uint type);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref Point p);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
   public struct Point {public int x,y;}
   // Ordinary keyboard input: one press and release per character, as a player types.
   public static void Type(int pid,string text){
@@ -51,14 +53,23 @@ public static class GameScreen {
       keybd_event(vk,scan,0,UIntPtr.Zero);System.Threading.Thread.Sleep(150);keybd_event(vk,scan,2,UIntPtr.Zero);System.Threading.Thread.Sleep(150);}
   }
   // Ordinary pointer input in the 640x480 client space shared with the web build.
-  public static void Move(int pid,int x,int y){
+  // Returns the distance in pixels between the requested and the realised cursor position.
+  public static int Move(int pid,int x,int y){
     if(!Active(pid))throw new Exception("focus");
     Point p=new Point();p.x=x*clientWidth/640;p.y=y*clientHeight/480;ClientToScreen(client,ref p);
     int w=GetSystemMetrics(0),h=GetSystemMetrics(1);
     mouse_event(0x8000|0x0001,(uint)(p.x*65535/(w-1)),(uint)(p.y*65535/(h-1)),0,UIntPtr.Zero);
+    System.Threading.Thread.Sleep(50);Point c;GetCursorPos(out c);
+    int dx=c.x-p.x,dy=c.y-p.y;return (int)Math.Sqrt(dx*dx+dy*dy);
   }
-  public static void Click(int pid,int x,int y){
-    Move(pid,x,y);System.Threading.Thread.Sleep(300);mouse_event(0x0002,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(120);mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+  public static int Click(int pid,int x,int y){
+    int d=Move(pid,x,y);System.Threading.Thread.Sleep(300);mouse_event(0x0002,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(120);mouse_event(0x0004,0,0,0,UIntPtr.Zero);return d;
+  }
+  // Window-message click at client coordinates: the other ordinary route older clients accept.
+  public static void Post(int pid,int x,int y){
+    if(!Active(pid))throw new Exception("focus");
+    IntPtr l=(IntPtr)(((y*clientHeight/480)<<16)|(x*clientWidth/640));
+    PostMessage(client,0x0201,(IntPtr)1,l);System.Threading.Thread.Sleep(120);PostMessage(client,0x0202,IntPtr.Zero,l);
   }
   public static void Drag(int pid,int x1,int y1,int x2,int y2,int steps){
     Move(pid,x1,y1);System.Threading.Thread.Sleep(300);mouse_event(0x0002,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(200);
@@ -189,19 +200,48 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
       Snap "t$t"
     }
     $events+=[GameScreen]::Scene()
+    # Ambient change level from the last three settled snapshots (animation, not input).
+    $ambient=0
+    foreach ($s in $timeline[-3..-1]) { if ($s.delta -gt $ambient) {$ambient=$s.delta} }
+    $reaction=$ambient+38
     # Probe the pointer positions the web hangar uses (640x480): shelf, then back inside.
+    try {
     foreach ($probe in @(@{x=197;y=216;label='shelf_xy'},@{x=53;y=273;label='inside_xy'})) {
       if (-not [GameScreen]::Active($GameProcess.Id)) {break}
       [GameScreen]::Scan($GameProcess.Id)
       if ([GameScreen]::dialogs -gt 0) {break}
-      [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;before=[GameScreen]::changed})
-      [GameScreen]::Click($GameProcess.Id,$probe.x,$probe.y)
+      $cursor=[GameScreen]::Click($GameProcess.Id,$probe.x,$probe.y)
       Wait 2.5
       Snap $probe.label
       $events+=[GameScreen]::Scene()
+      [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;delivery='mouse_event';cursor_error_px=$cursor;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
       [GameScreen]::Move($GameProcess.Id,320,470)
       Wait 1
+      if ($timeline[$timeline.Count-1].delta -lt $reaction) {
+        [GameScreen]::Post($GameProcess.Id,$probe.x,$probe.y)
+        Wait 2.5
+        Snap ($probe.label+'_post')
+        $events+=[GameScreen]::Scene()
+        [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;delivery='window_message';cursor_error_px=$null;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
+        Wait 1
+      }
     }
+    # Reaction map: ordinary clicks on a coarse 4x3 grid, one snapshot each.
+    foreach ($gx in 80,240,400,560) {
+      foreach ($gy in 80,240,400) {
+        if (-not [GameScreen]::Active($GameProcess.Id)) {break}
+        [GameScreen]::Scan($GameProcess.Id)
+        if ([GameScreen]::dialogs -gt 0) {break}
+        $cursor=[GameScreen]::Click($GameProcess.Id,$gx,$gy)
+        Wait 1.2
+        Snap "grid_${gx}_$gy"
+        [void]$pointerProbes.Add(@{x=$gx;y=$gy;label="grid_${gx}_$gy";delivery='mouse_event';cursor_error_px=$cursor;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
+        [GameScreen]::Move($GameProcess.Id,320,470)
+        Wait 0.6
+      }
+    }
+    } catch { $events+='pointer_focus_lost' }
+    $events+=[GameScreen]::Scene()
   }
 }
 $GameProcess.Refresh()

@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
       - name: Reject changed or ambiguous contracts
         run: python3 -B -m unittest discover -s ci
-      - run: python3 -m venv "$RUNNER_TEMP/web" && "$RUNNER_TEMP/web/bin/pip" install --disable-pip-version-check playwright==1.66.1
+      - run: python3 -m venv "$RUNNER_TEMP/web" && "$RUNNER_TEMP/web/bin/pip" install --disable-pip-version-check playwright==1.66.1 pillow==11.3.0
       - name: Compare live beta to static original reference
         env:
           MIEL_FLIGHT_FIXTURE: ${{ matrix.profile == 'airborne' && secrets.MIEL_AIRBORNE_FIXTURE || matrix.profile == 'regression' && secrets.MIEL_FLIGHT_FIXTURE || '' }}
