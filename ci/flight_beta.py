@@ -48,14 +48,15 @@ NUMERIC_STATE = (
 # Rendered sprites of the hangar groups: texture keys and integer geometry only, so a
 # drag can be aimed at the same place with ordinary pointer input in both builds.
 SPRITES = (
-    "()=>{const s=game.state.getCurrentState(),o={shelfNumber:s.shelfNumber};"
-    "const grab=g=>!g||!Array.isArray(g.children)?null:g.children.slice(0,40).map(c=>({"
-    "x:Math.round(c.x),y:Math.round(c.y),w:Math.round(c.width||0),h:Math.round(c.height||0),"
+    "()=>{const s=game.state.getCurrentState(),o={};"
+    "const take=g=>Array.isArray(g)?g:(g&&Array.isArray(g.children)?g.children:"
+    "(g&&g.children&&Array.isArray(g.children.children)?g.children.children:null));"
+    "const desc=c=>({x:Math.round(c.x),y:Math.round(c.y),w:Math.round(c.width||0),h:Math.round(c.height||0),"
     "key:(typeof c.key==='string'&&/^[A-Za-z0-9_-]+$/.test(c.key))?c.key.slice(0,24):undefined,"
-    "part:(typeof c.part_id==='number')?c.part_id:undefined,vis:!!c.visible}));"
-    "for(const k of ['cast','decorations','background','toolbox','door']){"
-    "const v=s[k];const g=v&&typeof v==='object'?grab(v.children||v):null;if(g)o[k]=g}"
-    "return o}"
+    "part:(typeof c.part_id==='number')?c.part_id:undefined,vis:!!c.visible});"
+    "for(const k of ['cast','decorations','background','toolbox','door','progress']){"
+    "const v=s[k];const g=v&&typeof v==='object'?take(v):null;if(g&&g.length)o[k]=g.slice(0,40).map(desc)}"
+    "o.shelfNumber=(typeof s.shelfNumber==='number')?s.shelfNumber:undefined;return o}"
 )
 # Fixed ordinary keyboard holds, sampled every 250 ms; nothing is written to game state.
 SCRIPT = (("Shift", 3.0), ("ArrowDown", 1.5), ("ArrowUp", 1.5), ("ArrowLeft", 0.9), (None, 2.0))
@@ -209,7 +210,10 @@ def layout(page, label):
 
 def sprites(page, label):
     """Publish texture keys and integer geometry of the hangar sprite groups."""
-    report("Sprites " + label + " " + json.dumps(page.evaluate(SPRITES), sort_keys=True))
+    try:
+        report("Sprites " + label + " " + json.dumps(page.evaluate(SPRITES), sort_keys=True))
+    except Exception as error:  # exploratory only; never fails the comparison
+        report("Sprites " + label + " unavailable (" + type(error).__name__ + ")")
 
 
 def hotspot(page, label, x, y):
@@ -238,34 +242,43 @@ def hangar(page):
         (454, 168, "inside"),
     ]:
         click(page, x, y)
-        page.wait_for_function(
-            "view=>game.state.getCurrentState().currentView===view",
-            arg=view,
-            timeout=7000,
-        )
+        try:
+            page.wait_for_function(
+                "view=>game.state.getCurrentState().currentView===view",
+                arg=view,
+                timeout=7000,
+            )
+        except Exception:
+            actual = page.evaluate("game.state.getCurrentState().currentView")
+            report("Hangar UI: expected %s, stayed %s" % (view, actual))
+            return
         report("Hangar UI: " + view)
         features(page, "hangar_%s_%d_%d" % (view, x, y))
         if view == "shelf":
             layout(page, "hangar_shelf")
             sprites(page, "hangar_shelf")
     # Hotspot geometry shared with the native probe: the door from outside at the
-    # native position, and the shelf region around the web position.
-    view = page.evaluate("game.state.getCurrentState().currentView")
-    if view == "inside":
-        view = hotspot(page, "door", 103, 201)
-    if view == "outside":
-        view = hotspot(page, "door", 400, 240)
-        if view != "inside":
-            click(page, 454, 168)
-            page.wait_for_function("game.state.getCurrentState().currentView==='inside'", timeout=7000)
-            view = "inside"
-    if view == "inside":
-        for x, y in [(160, 216), (230, 216), (197, 180), (197, 260)]:
-            view = hotspot(page, "shelf", x, y)
-            if view == "shelf":
-                click(page, 53, 273)
+    # native position, and the shelf region around the web position. Exploratory:
+    # a failure here is reported, never fatal.
+    try:
+        view = page.evaluate("game.state.getCurrentState().currentView")
+        if view == "inside":
+            view = hotspot(page, "door", 103, 201)
+        if view == "outside":
+            view = hotspot(page, "door", 400, 240)
+            if view != "inside":
+                click(page, 454, 168)
                 page.wait_for_function("game.state.getCurrentState().currentView==='inside'", timeout=7000)
                 view = "inside"
+        if view == "inside":
+            for x, y in [(160, 216), (230, 216), (197, 180), (197, 260)]:
+                view = hotspot(page, "shelf", x, y)
+                if view == "shelf":
+                    click(page, 53, 273)
+                    page.wait_for_function("game.state.getCurrentState().currentView==='inside'", timeout=7000)
+                    view = "inside"
+    except Exception as error:
+        report("Hotspot probes stopped at view %s (%s)" % (view, type(error).__name__))
 
 
 def telemetry(page):
@@ -501,8 +514,8 @@ def run():
             browser.close()
             return int(bool(diff))
     except Exception as error:
-        print(type(error).__name__)
-        report("FAILED at " + stage)
+        print(type(error).__name__ + ": " + str(error).split("\n")[0][:160], flush=True)
+        report("FAILED at " + stage + " (" + type(error).__name__ + ")")
         return 1
     finally:
         report(
