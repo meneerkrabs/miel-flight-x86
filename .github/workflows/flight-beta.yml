@@ -38,7 +38,9 @@ jobs:
       fail-fast: false
       matrix:
         profile: [fresh, regression, airborne]
-    if: github.repository == 'meneerkrabs/miel-flight-x86' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/ci/native-evidence')
+    # The miel-beta environment is master-only; mirror that rule here so branch
+    # pushes never queue a deployment that protection rules will reject.
+    if: github.repository == 'meneerkrabs/miel-flight-x86' && github.ref == 'refs/heads/master'
     environment: miel-beta
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -48,7 +50,7 @@ jobs:
           persist-credentials: false
       - name: Reject changed or ambiguous contracts
         run: python3 -B -m unittest discover -s ci
-      - run: python3 -m venv "$RUNNER_TEMP/web" && "$RUNNER_TEMP/web/bin/pip" install --disable-pip-version-check playwright==1.66.1
+      - run: python3 -m venv "$RUNNER_TEMP/web" && "$RUNNER_TEMP/web/bin/pip" install --disable-pip-version-check playwright==1.66.1 pillow==11.3.0
       - name: Compare live beta to static original reference
         env:
           MIEL_FLIGHT_FIXTURE: ${{ matrix.profile == 'airborne' && secrets.MIEL_AIRBORNE_FIXTURE || matrix.profile == 'regression' && secrets.MIEL_FLIGHT_FIXTURE || '' }}

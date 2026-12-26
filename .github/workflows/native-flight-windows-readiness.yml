@@ -170,7 +170,8 @@ jobs:
               $stage = 'host-audio'
               & ./ci/audio-host.ps1 -PrivateDir $private
             }
-            Write-Output ('Audio output count: ' + [Flight.Devices]::waveOutGetNumDevs())
+            $audioOutputs = [Flight.Devices]::waveOutGetNumDevs()
+            Write-Output ('Audio output count: ' + $audioOutputs)
             if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
               try { Set-DisplayResolution -Width 1280 -Height 1024 -Force -ErrorAction Stop | Out-Null } catch { Write-Output 'No alternate display mode' }
             }
@@ -187,7 +188,7 @@ jobs:
             $finalResult = @{status='NATIVE_STARTUP_DIAGNOSTIC_ONLY'; observation=$screen;
               iso_sha256_matched=$true; executable_sha256_matched=$true;
               cd_mounted=$cdMounted; process_alive_after_15s=$alive;
-              window_present=$windowPresent; artifact_count=0}
+              window_present=$windowPresent; audio_outputs=$audioOutputs; artifact_count=0}
           } catch {
             $finalResult = @{status='FAIL'; stage=$stage; artifact_count=0}
             if ($stage -eq 'native-startup') {
@@ -232,6 +233,6 @@ jobs:
           if ($cleanupFailed) {
             $finalResult = @{status='FAIL'; stage='cleanup'; artifact_count=0}
           }
-          $finalResult | ConvertTo-Json -Compress | Write-Output
+          $finalResult | ConvertTo-Json -Compress -Depth 8 | Write-Output
           if ($finalResult.status -eq 'FAIL') { exit 1 }
           if ($finalResult.observation.dialogs -gt 0 -or $finalResult.observation.game_sized_clients -lt 1 -or $finalResult.observation.sample_colors -lt 16 -or -not $finalResult.observation.hardware_selected) { exit 2 }
