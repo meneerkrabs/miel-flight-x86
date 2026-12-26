@@ -3,6 +3,7 @@ param([Parameter(Mandatory)] [System.Diagnostics.Process]$GameProcess)
 $ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class GameScreen {
@@ -18,7 +19,7 @@ public static class GameScreen {
   [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
   [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h,IntPtr dc);
   [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc,int x,int y);
-  public static int clientWidth,clientHeight,colors,changed;
+  public static int clientWidth,clientHeight,colors,changed,delta;
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int id);
   public static IntPtr client;
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr insert,int x,int y,int w,int height,uint flags);
@@ -39,6 +40,31 @@ public static class GameScreen {
     if(!Active(pid))throw new Exception("focus");
     keybd_event(key,scan,0,UIntPtr.Zero);System.Threading.Thread.Sleep(150);keybd_event(key,scan,2,UIntPtr.Zero);
   }
+  [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code,uint type);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref Point p);
+  public struct Point {public int x,y;}
+  // Ordinary keyboard input: one press and release per character, as a player types.
+  public static void Type(int pid,string text){
+    if(!Active(pid))throw new Exception("focus");
+    foreach(char c in text){byte vk=(byte)char.ToUpperInvariant(c);byte scan=(byte)MapVirtualKey(vk,0);
+      keybd_event(vk,scan,0,UIntPtr.Zero);System.Threading.Thread.Sleep(150);keybd_event(vk,scan,2,UIntPtr.Zero);System.Threading.Thread.Sleep(150);}
+  }
+  // Ordinary pointer input in the 640x480 client space shared with the web build.
+  public static void Move(int pid,int x,int y){
+    if(!Active(pid))throw new Exception("focus");
+    Point p=new Point();p.x=x*clientWidth/640;p.y=y*clientHeight/480;ClientToScreen(client,ref p);
+    int w=GetSystemMetrics(0),h=GetSystemMetrics(1);
+    mouse_event(0x8000|0x0001,(uint)(p.x*65535/(w-1)),(uint)(p.y*65535/(h-1)),0,UIntPtr.Zero);
+  }
+  public static void Click(int pid,int x,int y){
+    Move(pid,x,y);System.Threading.Thread.Sleep(300);mouse_event(0x0002,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(120);mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+  }
+  public static void Drag(int pid,int x1,int y1,int x2,int y2,int steps){
+    Move(pid,x1,y1);System.Threading.Thread.Sleep(300);mouse_event(0x0002,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(200);
+    for(int i=1;i<=steps;i++){Move(pid,x1+(x2-x1)*i/steps,y1+(y2-y1)*i/steps);System.Threading.Thread.Sleep(40);}
+    System.Threading.Thread.Sleep(200);mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+  }
   public static string Scene(){
     if(previous==null)return "unknown";
     int blue=0,green=0,orange=0;
@@ -50,18 +76,36 @@ public static class GameScreen {
     }
     return blue>310?"login_candidate":green>24&&orange>30?"barn_candidate":"unknown";
   }
+  // Coarse colour classes, kept identical to the web measurement in ci/flight_beta.py.
+  public static string Classify(uint c){
+    int r=(int)(c&255),g=(int)((c>>8)&255),b=(int)((c>>16)&255);
+    int mx=Math.Max(r,Math.Max(g,b)),mn=Math.Min(r,Math.Min(g,b));
+    if(c==0xffffffff)return "invalid";
+    if(mx<48)return "black";
+    if(mn>220)return "white";
+    if(mx-mn<28)return "grey";
+    if(b>=r&&b>=g)return "blue";
+    if(g>=r&&g>=b)return "green";
+    if(100*g>=72*r&&100*b<=60*g)return "yellow";
+    if(r>150&&45*r<=100*g&&100*g<=85*r&&100*b<=55*g)return "orange";
+    if(r<170&&100*g<=72*r&&100*b<=75*g&&r-g>25)return "brown";
+    return "red";
+  }
   static uint[] previous;
+  public static Dictionary<string,int> counts=new Dictionary<string,int>();
   public static void Measure(int pid){
     int id;GetWindowThreadProcessId(client,out id);if(id!=pid||client==IntPtr.Zero)return;
     var dc=GetDC(client);if(dc==IntPtr.Zero)return;
     try {
-      var palette=new System.Collections.Generic.HashSet<uint>();var sample=new uint[32*24];int delta=0;
+      var palette=new System.Collections.Generic.HashSet<uint>();var sample=new uint[32*24];int d=0;
+      var tally=new Dictionary<string,int>();
       for(int i=0;i<sample.Length;i++){
         uint color=GetPixel(dc,(2*(i%32)+1)*clientWidth/64,(2*(i/32)+1)*clientHeight/48);
-        sample[i]=color;if(color==0xffffffff)continue;
-        palette.Add(color);if(previous!=null && previous[i]!=color)delta++;
+        sample[i]=color;string k=Classify(color);int n;tally.TryGetValue(k,out n);tally[k]=n+1;
+        if(color==0xffffffff)continue;
+        palette.Add(color);if(previous!=null && previous[i]!=color)d++;
       }
-      colors=Math.Max(colors,palette.Count);changed=Math.Max(changed,delta);previous=sample;
+      counts=tally;delta=d;colors=Math.Max(colors,palette.Count);changed=Math.Max(changed,d);previous=sample;
     } finally {ReleaseDC(client,dc);}
   }
   public static int dialogs, surfaces, windows;
@@ -115,22 +159,51 @@ for ($i=0; $i -lt 4; $i++) {
   if ($GameProcess.WaitForExit(650)) {throw 'late exit'}
 }
 $events+=[GameScreen]::Scene()
+# Per-snapshot colour-class counts only: no pixels, text or titles leave this host.
+$timeline=New-Object System.Collections.ArrayList
+$pointerProbes=New-Object System.Collections.ArrayList
+$loginSubmitted=$false
+function Snap($label) {
+  [GameScreen]::Measure($GameProcess.Id)
+  [void]$timeline.Add(@{label=$label;classes=[GameScreen]::counts;delta=[GameScreen]::delta;distinct=[GameScreen]::colors;scene=[GameScreen]::Scene()})
+}
+function Wait($seconds) {
+  if ($GameProcess.WaitForExit([int]($seconds*1000))) {throw 'process ended'}
+}
 if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dialogs -eq 0) {
   if ([GameScreen]::Scene() -eq 'unknown') {
     [GameScreen]::Tap($GameProcess.Id,27,1)
-    Start-Sleep -Seconds 10
+    Wait 10
     [GameScreen]::Measure($GameProcess.Id)
     $events+=[GameScreen]::Scene()
   }
   if ([GameScreen]::Scene() -eq 'login_candidate') {
-    [GameScreen]::Tap($GameProcess.Id,81,16)
-    [GameScreen]::Tap($GameProcess.Id,65,30)
+    Snap 'login'
+    [GameScreen]::Type($GameProcess.Id,'QA')
     [GameScreen]::Tap($GameProcess.Id,13,28)
-    Start-Sleep -Seconds 6
-    [GameScreen]::Measure($GameProcess.Id)
+    $loginSubmitted=$true
+    $waited=0
+    foreach ($t in 1,2,3,4,6,8,10,14,18,22) {
+      Wait ($t-$waited)
+      $waited=$t
+      Snap "t$t"
+    }
     $events+=[GameScreen]::Scene()
+    # Probe the pointer positions the web hangar uses (640x480): shelf, then back inside.
+    foreach ($probe in @(@{x=197;y=216;label='shelf_xy'},@{x=53;y=273;label='inside_xy'})) {
+      if (-not [GameScreen]::Active($GameProcess.Id)) {break}
+      [GameScreen]::Scan($GameProcess.Id)
+      if ([GameScreen]::dialogs -gt 0) {break}
+      [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;before=[GameScreen]::changed})
+      [GameScreen]::Click($GameProcess.Id,$probe.x,$probe.y)
+      Wait 2.5
+      Snap $probe.label
+      $events+=[GameScreen]::Scene()
+      [GameScreen]::Move($GameProcess.Id,320,470)
+      Wait 1
+    }
   }
 }
 $GameProcess.Refresh()
 if ($GameProcess.HasExited) {throw 'process ended'}
-@{desktop_height=[GameScreen]::GetSystemMetrics(1);visual_candidates=$events;client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause}
+@{desktop_height=[GameScreen]::GetSystemMetrics(1);visual_candidates=$events;client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause;login_submitted=$loginSubmitted;timeline=$timeline;pointer_probes=$pointerProbes}
