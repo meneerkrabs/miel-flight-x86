@@ -17,14 +17,23 @@ public static class GameScreen {
   public struct Rect {public int l,t,r,b;}
   public static int dialogs, surfaces, windows;
   public static string cause="NONE";
+  public static IntPtr software;
+  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  public static bool Select(){IntPtr result;return SendMessageTimeout(software,245,IntPtr.Zero,null,2,2500,out result)!=IntPtr.Zero;}
   public static void Scan(int pid) {
+    windows=dialogs=surfaces=0;cause="NONE";software=IntPtr.Zero;
     EnumWindows((h,p)=>{int id;GetWindowThreadProcessId(h,out id);if(id!=pid||!IsWindowVisible(h))return true;
       windows++;var cls=new StringBuilder(128);GetClassName(h,cls,128);Rect r;GetClientRect(h,out r);
       if(cls.ToString()=="#32770"){
-        dialogs++;cause="UNKNOWN_DIALOG";
+        dialogs++;cause="UNKNOWN_DIALOG";int n=0,edits=0,hw=0,sw=0;IntPtr choice=IntPtr.Zero;
         EnumChildWindows(h,(c,q)=>{int owner;GetWindowThreadProcessId(c,out owner);if(owner!=pid)return true;
           var b=new StringBuilder(512);IntPtr result;SendMessageTimeout(c,13,(IntPtr)512,b,2,300,out result);
-          var text=b.ToString().ToLowerInvariant();
+          var text=b.ToString().ToLowerInvariant();n++;
+          var k=new StringBuilder(120);GetClassName(c,k,120);
+          if(k.ToString()=="Edit")edits++;
+          if(k.ToString()=="Button"&&IsWindowVisible(c)&&IsWindowEnabled(c)){
+            if(text=="hardware")hw++;if(text=="software"){sw++;choice=c;}
+          }
           if(text.Contains("sound")||text.Contains("audio")||text.Contains("geluid"))cause="AUDIO";
           else if(text.Contains("direct3d")||text.Contains("directdraw")||text.Contains("video"))cause="DISPLAY";
           else if(text.Contains("cd-rom")||text.Contains("disc"))cause="MEDIA";
@@ -37,4 +46,11 @@ public static class GameScreen {
 $GameProcess.Refresh()
 if ($GameProcess.HasExited) {throw 'early exit'}
 [GameScreen]::Scan($GameProcess.Id)
-@{windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause}
+$selected=$false
+if ([GameScreen]::dialogs -eq 1 -and [GameScreen]::cause -eq 'RENDERER_CHOICE') {
+  $selected=[GameScreen]::Select()
+  $exited=$GameProcess.WaitForExit(15000)
+  if ($exited) {return @{dialogs=0;game_sized_clients=0;software_selected=$selected;exit_code=$GameProcess.ExitCode}}
+  [GameScreen]::Scan($GameProcess.Id)
+}
+@{software_selected=$selected;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause}
