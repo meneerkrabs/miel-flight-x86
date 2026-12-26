@@ -17,3 +17,11 @@ class TestBeta(unittest.TestCase):
         for text in ("missing", doc + doc):
             with self.assertRaises(ValueError):
                 extract(text)
+
+    def test_regression_save(self):
+        from flight_beta import profile
+
+        self.assertEqual(profile(""), None)
+        for bad in ("{}", '{"other":{}}', '{"vliegqa":{"flightUnlocked":false}}'):
+            with self.assertRaises(ValueError):
+                profile(bad)
