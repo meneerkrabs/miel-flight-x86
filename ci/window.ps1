@@ -58,7 +58,7 @@ public static class GameScreen {
     if(!Active(pid))throw new Exception("focus");
     Point p=new Point();p.x=x*clientWidth/640;p.y=y*clientHeight/480;ClientToScreen(client,ref p);
     int w=GetSystemMetrics(0),h=GetSystemMetrics(1);
-    mouse_event(0x8000|0x0001,(uint)(p.x*65535/(w-1)),(uint)(p.y*65535/(h-1)),0,UIntPtr.Zero);
+    mouse_event(0x4000|0x0001,(uint)(p.x*65535/(w-1)),(uint)(p.y*65535/(h-1)),0,UIntPtr.Zero);
     System.Threading.Thread.Sleep(50);Point c;GetCursorPos(out c);
     int dx=c.x-p.x,dy=c.y-p.y;return (int)Math.Sqrt(dx*dx+dy*dy);
   }
@@ -215,7 +215,7 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
       Snap $probe.label
       $events+=[GameScreen]::Scene()
       [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;delivery='mouse_event';cursor_error_px=$cursor;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
-      [GameScreen]::Move($GameProcess.Id,320,470)
+      [void][GameScreen]::Move($GameProcess.Id,320,470)
       Wait 1
       if ($timeline[$timeline.Count-1].delta -lt $reaction) {
         [GameScreen]::Post($GameProcess.Id,$probe.x,$probe.y)
@@ -236,7 +236,7 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
         Wait 1.2
         Snap "grid_${gx}_$gy"
         [void]$pointerProbes.Add(@{x=$gx;y=$gy;label="grid_${gx}_$gy";delivery='mouse_event';cursor_error_px=$cursor;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
-        [GameScreen]::Move($GameProcess.Id,320,470)
+        [void][GameScreen]::Move($GameProcess.Id,320,470)
         Wait 0.6
       }
     }

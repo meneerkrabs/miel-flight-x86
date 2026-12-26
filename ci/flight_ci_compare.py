@@ -13,7 +13,8 @@ from flight_beta import CLASSES, GRID
 
 FEATURE = re.compile(r"Features (\S+) (\{.*\})\s*$")
 TELEMETRY = re.compile(r"Telemetry (\{.*\})\s*$")
-NATIVE = re.compile(r'(\{"window_present".*\})\s*$')
+NATIVE = re.compile(r'(\{.*"status":"(?:NATIVE_STARTUP_DIAGNOSTIC_ONLY|FAIL)".*\})\s*$')
+STAGE = re.compile(r"^Stage: (\S+)\s*$")
 AIRBORNE = re.compile(r"(Airborne: .*)$")
 STATE = re.compile(r"Flight state after script: (\[.*\])\s*$")
 FAILED = re.compile(r"FAILED at (\S+)")
@@ -24,9 +25,13 @@ MATCH = 0.95
 
 def parse_web(text):
     """Collect published feature counts and flight telemetry from a web job log."""
-    out = {"features": {}, "telemetry": None, "airborne": None, "state": None, "failed_at": None}
+    out = {"features": {}, "telemetry": None, "airborne": None, "state": None, "failed_at": None, "stages": 0}
     for raw in text.splitlines():
         line = raw.split("\t")[-1].strip()
+        line = re.sub(r"^\S+Z ", "", line)
+        if STAGE.match(line):
+            out["stages"] += 1
+            continue
         m = FEATURE.search(line)
         if m:
             out["features"][m.group(1)] = json.loads(m.group(2))
@@ -55,10 +60,35 @@ def parse_native(text):
         m = NATIVE.search(raw.rstrip())
         if m:
             try:
-                return json.loads(m.group(1))
+                data = json.loads(m.group(1))
             except ValueError:
                 continue
+            observation = data.get("observation") if isinstance(data, dict) else None
+            if isinstance(observation, list):
+                # PowerShell pipeline pollution: keep only the observation object.
+                for item in observation:
+                    if isinstance(item, dict):
+                        data["observation"] = item
+                        break
+            return data
     return None
+
+
+def split_jobs(text):
+    """Group `gh run view --log` lines by the job name in the first tab field."""
+    jobs = {}
+    for raw in text.splitlines():
+        parts = raw.split("\t", 1)
+        name = parts[0].strip() if len(parts) == 2 else ""
+        jobs.setdefault(name, []).append(raw)
+    return {name: "\n".join(lines) for name, lines in jobs.items()}
+
+
+def reaction(before, after):
+    """Visible reaction beyond the ambient change level: delta grows by >= 38 samples."""
+    if not before or not after:
+        return None
+    return (after.get("delta") or 0) >= (before.get("delta") or 0) + GRID // 20
 
 
 def vector(counts):
