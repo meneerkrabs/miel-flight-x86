@@ -1,6 +1,7 @@
 import copy, json, unittest
 from flight_beta import GRID, CLASSES, classify, grid_counts, sample_pixels, reference, extract, compare
 from flight_ci_compare import (
+    hotspot_verdict,
     layout_summary,
     parse_native,
     parse_web,
@@ -164,12 +165,33 @@ class TestCompare(unittest.TestCase):
         self.assertEqual(summary["parts"]["len"], 9)
         self.assertEqual(len(summary["parts"]["items"]), 3)
 
+    def test_hotspot_verdict(self):
+        features = {"hangar_inside_entry": {"grey": 290, "red": 273}, "hangar_outside_103_201": {"green": 456, "red": 106}}
+        outside = {"delta": 62, "classes": {"green": 456, "red": 106}}
+        inside = {"delta": 764, "classes": {"grey": 290, "red": 273}}
+        h = {"label": "door", "x": 400, "y": 240, "before": "outside", "after": "inside"}
+        self.assertEqual(hotspot_verdict(h, {"reacted": True}, inside, features, outside)["status"], "OVEREEN")
+        self.assertEqual(hotspot_verdict(h, {"reacted": False}, outside, features, outside)["status"], "AFWIJKING")
+        stay = {"label": "shelf", "x": 197, "y": 180, "before": "outside", "after": "outside"}
+        self.assertEqual(hotspot_verdict(stay, {"reacted": False}, outside, features, outside)["status"], "OVEREEN")
+        self.assertEqual(hotspot_verdict(stay, {"reacted": True}, inside, features, outside)["status"], "AFWIJKING")
+        self.assertEqual(hotspot_verdict(stay, None, None, features)["status"], "ONBESLIST")
+        self.assertEqual(hotspot_verdict(None, {}, inside, features)["status"], "ONBESLIST")
+        to_shelf = {"label": "shelf", "x": 197, "y": 216, "before": "inside", "after": "shelf"}
+        self.assertEqual(hotspot_verdict(to_shelf, {}, inside, features, inside)["status"], "ONBESLIST")
+
     def test_reaction_and_split_jobs(self):
-        self.assertTrue(reaction({"delta": 0}, {"delta": 38}))
-        self.assertFalse(reaction({"delta": 60}, {"delta": 90}))
-        self.assertFalse(reaction({"delta": 60}, {"delta": 97}))
-        self.assertTrue(reaction({"delta": 60}, {"delta": 98}))
+        same = {"green": 456, "red": 106}
+        other = {"grey": 290, "red": 273}
+        self.assertTrue(reaction({"delta": 0, "classes": same}, {"delta": 38, "classes": same}))
+        self.assertFalse(reaction({"delta": 60, "classes": same}, {"delta": 90, "classes": same}))
+        self.assertFalse(reaction({"delta": 60, "classes": same}, {"delta": 97, "classes": same}))
+        self.assertTrue(reaction({"delta": 60, "classes": same}, {"delta": 98, "classes": same}))
+        self.assertTrue(reaction({"delta": 764, "classes": same}, {"delta": 764, "classes": other}))
+        self.assertFalse(reaction({"delta": 764, "classes": same}, {"delta": 62, "classes": same}))
+        self.assertFalse(reaction({"delta": 0, "classes": same}, {"delta": 20, "classes": other}))
         self.assertIsNone(reaction(None, {"delta": 99}))
+        self.assertIsNone(reaction({"delta": 1}, None))
         jobs = split_jobs("a\tstep\t2026Z x\nb\tstep\t2026Z y\na\tstep\t2026Z z")
         self.assertEqual(sorted(jobs), ["a", "b"])
         self.assertEqual(jobs["a"].count("\n"), 1)
