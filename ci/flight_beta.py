@@ -237,17 +237,16 @@ def run():
             if unlocked:
                 stage = "hangar"
                 print("Stage: " + stage, flush=True)
-                box = page.locator("canvas").first.bounding_box()
-                page.mouse.click(
-                    box["x"] + box["width"] * 316 / 640,
-                    box["y"] + box["height"] * 65 / 480,
-                )
+                page.wait_for_timeout(2000)
+                click(page, 316, 65)
                 page.wait_for_function(
                     "['flight_intro','flight_hangar'].includes(game.state.current)",
                     timeout=45000,
                 )
                 report("Flight entry: " + page.evaluate("game.state.current"))
                 if saved:
+                    if page.evaluate("game.state.current==='flight_intro'"):
+                        click(page, 320, 240)
                     hangar(page)
             browser.close()
             return int(bool(diff))
