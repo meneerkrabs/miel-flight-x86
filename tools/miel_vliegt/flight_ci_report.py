@@ -105,15 +105,16 @@ def native_section(native: dict | None, info: dict | None) -> tuple[list[str], l
     probes = observation.get("pointer_probes") or []
     if probes:
         lines.append("")
-        lines.append("| klik | bezorging | cursorfout px | delta | reactie | top-3 klassen erna |")
-        lines.append("|---|---|---|---|---|---|")
+        lines.append("| invoer | bezorging | delta | reactie | top-3 klassen erna |")
+        lines.append("|---|---|---|---|---|")
         by_label = {snap.get("label"): snap for snap in rows}
         for index, probe in enumerate(probes):
-            after = by_label.get(probe["label"] + ("_post" if probe.get("delivery") == "window_message" else ""))
+            after = by_label.get(probe["label"])
             classes = after.get("classes") if after else {}
-            lines.append("| (%d,%d) %s | %s | %s | %d | %s | %s |" % (
-                probe.get("x"), probe.get("y"), probe.get("label"), probe.get("delivery"),
-                probe.get("cursor_error_px"), probe.get("delta") or 0, "ja" if probe.get("reacted") else "nee", top(classes)))
+            where = "(%d,%d)" % (probe.get("x") or 0, probe.get("y") or 0) if probe.get("x") is not None else ""
+            lines.append("| %s %s | %s | %d | %s | %s |" % (
+                probe.get("label"), where, probe.get("delivery"),
+                probe.get("delta") or 0, "ja" if probe.get("reacted") else "nee", top(classes)))
     else:
         blockers.append("Geen pointermetingen: het login-scherm is niet herkend of de invoer had geen focus.")
     if not observation.get("login_submitted"):
@@ -187,21 +188,26 @@ def compare_section(native: dict | None, features: dict) -> tuple[list[str], lis
     lines.append("")
     lines.append("### Selectie en slepen (pointerposities gedeeld met de web)")
     by_label = {snap.get("label"): snap for snap in rows}
+    settled_rows = [r for r in rows if str(r.get("label", "")).startswith("t")]
     for probe in ((native or {}).get("observation", {}).get("pointer_probes") or []):
         label = probe["label"]
+        after = by_label.get(label)
+        before = settled_rows[-1] if settled_rows else None
+        if probe.get("delivery") == "keyboard":
+            d = probe.get("delta") or 0
+            detail = ("zichtbare reactie (delta %d); betekenis onbewezen" % d) if probe.get("reacted") else ("geen zichtbare reactie (delta %d)" % d)
+            lines.append(verdict_line("toets %s" % label, {"status": "ONBESLIST", "detail": detail}))
+            continue
         if label.startswith("grid"):
             continue
-        after = by_label.get(label + ("_post" if probe.get("delivery") == "window_message" else ""))
-        before = rows[-1] if rows else None
-        if probe.get("cursor_error_px") is not None and probe["cursor_error_px"] > 4:
-            verdict = {"status": "ONBESLIST", "detail": "cursor %d px naast doel; aanwijzer niet bewezen" % probe["cursor_error_px"]}
-        elif after and reaction(before, after):
-            expected = [k for k in features if k.endswith(":" + {"shelf_xy": "hangar_shelf_197_216", "inside_xy": "hangar_inside_53_273"}.get(label, ""))]
+        expected_label = {"shelf_xy": "hangar_shelf_197_216", "inside_xy": "hangar_inside_53_273"}.get(label)
+        expected = [k for k in features if k.endswith(":" + expected_label)] if expected_label else []
+        if after and reaction(before, after):
             verdict = screen_verdict(after.get("classes"), {k: features[k] for k in expected} or features, expected[0] if expected else "x")
             verdict["detail"] = "delta %d; %s" % (after.get("delta") or 0, verdict["detail"])
         else:
-            verdict = {"status": "ONBESLIST", "detail": "geen zichtbare reactie (%s); invoeraflevering of positie onbewezen" % ("delta %d" % (after.get("delta") or 0) if after else "geen meting")}
-        lines.append(verdict_line("%s via %s" % (label, probe.get("delivery")), verdict))
+            verdict = {"status": "ONBESLIST", "detail": "geen zichtbare reactie (%s); relatieve aanwijzer of positie onbewezen" % ("delta %d" % (after.get("delta") or 0) if after else "geen meting")}
+        lines.append(verdict_line("%s (%d,%d)" % (label, probe.get("x") or 0, probe.get("y") or 0), verdict))
     grid = [p for p in ((native or {}).get("observation", {}).get("pointer_probes") or []) if p["label"].startswith("grid")]
     if grid:
         lines.append("")

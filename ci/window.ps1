@@ -42,6 +42,7 @@ public static class GameScreen {
   }
   [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code,uint type);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr extra);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref Point p);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
@@ -53,27 +54,26 @@ public static class GameScreen {
       keybd_event(vk,scan,0,UIntPtr.Zero);System.Threading.Thread.Sleep(150);keybd_event(vk,scan,2,UIntPtr.Zero);System.Threading.Thread.Sleep(150);}
   }
   // Ordinary pointer input in the 640x480 client space shared with the web build.
-  // Returns the distance in pixels between the requested and the realised cursor position.
-  public static int Move(int pid,int x,int y){
+  // The game re-centres the system cursor every frame and tracks relative motion, as
+  // DirectInput-era clients do, so each step starts from the centre and moves relatively.
+  public static void Pulse(int dx,int dy){
+    SetCursorPos(GetSystemMetrics(0)/2,GetSystemMetrics(1)/2);
+    mouse_event(0x0001,(uint)dx,(uint)dy,0,UIntPtr.Zero);
+    System.Threading.Thread.Sleep(20);
+  }
+  public static void RelMove(int pid,int x,int y){
     if(!Active(pid))throw new Exception("focus");
-    Point p=new Point();p.x=x*clientWidth/640;p.y=y*clientHeight/480;ClientToScreen(client,ref p);
-    int w=GetSystemMetrics(0),h=GetSystemMetrics(1);
-    mouse_event(0x4000|0x0001,(uint)(p.x*65535/(w-1)),(uint)(p.y*65535/(h-1)),0,UIntPtr.Zero);
-    System.Threading.Thread.Sleep(50);Point c;GetCursorPos(out c);
-    int dx=c.x-p.x,dy=c.y-p.y;return (int)Math.Sqrt(dx*dx+dy*dy);
+    for(int i=0;i<8;i++)Pulse(-300,-300);
+    int tx=x*clientWidth/640,ty=y*clientHeight/480,steps=8,px=0,py=0;
+    for(int i=1;i<=steps;i++){int nx=tx*i/steps,ny=ty*i/steps;Pulse(nx-px,ny-py);px=nx;py=ny;}
   }
   public static int Click(int pid,int x,int y){
-    int d=Move(pid,x,y);System.Threading.Thread.Sleep(300);mouse_event(0x0002,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(120);mouse_event(0x0004,0,0,0,UIntPtr.Zero);return d;
-  }
-  // Window-message click at client coordinates: the other ordinary route older clients accept.
-  public static void Post(int pid,int x,int y){
-    if(!Active(pid))throw new Exception("focus");
-    IntPtr l=(IntPtr)(((y*clientHeight/480)<<16)|(x*clientWidth/640));
-    PostMessage(client,0x0201,(IntPtr)1,l);System.Threading.Thread.Sleep(120);PostMessage(client,0x0202,IntPtr.Zero,l);
+    RelMove(pid,x,y);System.Threading.Thread.Sleep(300);mouse_event(0x0002,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(120);mouse_event(0x0004,0,0,0,UIntPtr.Zero);return 0;
   }
   public static void Drag(int pid,int x1,int y1,int x2,int y2,int steps){
-    Move(pid,x1,y1);System.Threading.Thread.Sleep(300);mouse_event(0x0002,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(200);
-    for(int i=1;i<=steps;i++){Move(pid,x1+(x2-x1)*i/steps,y1+(y2-y1)*i/steps);System.Threading.Thread.Sleep(40);}
+    RelMove(pid,x1,y1);System.Threading.Thread.Sleep(300);mouse_event(0x0002,0,0,0,UIntPtr.Zero);System.Threading.Thread.Sleep(200);
+    int ax=x1*clientWidth/640,ay=y1*clientHeight/480,bx=x2*clientWidth/640,by=y2*clientHeight/480;
+    for(int i=1;i<=steps;i++){int nx=ax+(bx-ax)*i/steps,ny=ay+(by-ay)*i/steps;Pulse(nx-ax,ny-ay);ax=nx;ay=ny;}
     System.Threading.Thread.Sleep(200);mouse_event(0x0004,0,0,0,UIntPtr.Zero);
   }
   public static string Scene(){
@@ -210,21 +210,13 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
       if (-not [GameScreen]::Active($GameProcess.Id)) {break}
       [GameScreen]::Scan($GameProcess.Id)
       if ([GameScreen]::dialogs -gt 0) {break}
-      $cursor=[GameScreen]::Click($GameProcess.Id,$probe.x,$probe.y)
+      [void][GameScreen]::Click($GameProcess.Id,$probe.x,$probe.y)
       Wait 2.5
       Snap $probe.label
       $events+=[GameScreen]::Scene()
-      [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;delivery='mouse_event';cursor_error_px=$cursor;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
-      [void][GameScreen]::Move($GameProcess.Id,320,470)
+      [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;delivery='relative';delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
+      [void][GameScreen]::RelMove($GameProcess.Id,320,470)
       Wait 1
-      if ($timeline[$timeline.Count-1].delta -lt $reaction) {
-        [GameScreen]::Post($GameProcess.Id,$probe.x,$probe.y)
-        Wait 2.5
-        Snap ($probe.label+'_post')
-        $events+=[GameScreen]::Scene()
-        [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;delivery='window_message';cursor_error_px=$null;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
-        Wait 1
-      }
     }
     # Reaction map: ordinary clicks on a coarse 4x3 grid, one snapshot each.
     foreach ($gx in 80,240,400,560) {
@@ -232,13 +224,23 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
         if (-not [GameScreen]::Active($GameProcess.Id)) {break}
         [GameScreen]::Scan($GameProcess.Id)
         if ([GameScreen]::dialogs -gt 0) {break}
-        $cursor=[GameScreen]::Click($GameProcess.Id,$gx,$gy)
+        [void][GameScreen]::Click($GameProcess.Id,$gx,$gy)
         Wait 1.2
         Snap "grid_${gx}_$gy"
-        [void]$pointerProbes.Add(@{x=$gx;y=$gy;label="grid_${gx}_$gy";delivery='mouse_event';cursor_error_px=$cursor;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
-        [void][GameScreen]::Move($GameProcess.Id,320,470)
+        [void]$pointerProbes.Add(@{x=$gx;y=$gy;label="grid_${gx}_$gy";delivery='relative';delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
+        [void][GameScreen]::RelMove($GameProcess.Id,320,470)
         Wait 0.6
       }
+    }
+    # Keyboard: single ordinary presses, one snapshot each.
+    foreach ($key in @(@{vk=13;scan=28;label='key_enter'},@{vk=32;scan=57;label='key_space'})) {
+      if (-not [GameScreen]::Active($GameProcess.Id)) {break}
+      [void][GameScreen]::RelMove($GameProcess.Id,320,470)
+      [GameScreen]::Tap($GameProcess.Id,$key.vk,$key.scan)
+      Wait 2.5
+      Snap $key.label
+      $events+=[GameScreen]::Scene()
+      [void]$pointerProbes.Add(@{x=$null;y=$null;label=$key.label;delivery='keyboard';delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
     }
     } catch { $events+='pointer_focus_lost' }
     $events+=[GameScreen]::Scene()
