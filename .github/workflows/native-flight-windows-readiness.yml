@@ -166,6 +166,10 @@ jobs:
               Start-Service $service -ErrorAction SilentlyContinue
             }
             Add-Type -Name Devices -Namespace Flight -MemberDefinition '[System.Runtime.InteropServices.DllImport("winmm.dll")] public static extern uint waveOutGetNumDevs();'
+            if ([Flight.Devices]::waveOutGetNumDevs() -eq 0) {
+              $stage = 'host-audio'
+              & ./ci/audio-host.ps1 -PrivateDir $private
+            }
             Write-Output ('Audio output count: ' + [Flight.Devices]::waveOutGetNumDevs())
             $stage = 'native-startup'
             $process = Start-Process -FilePath $game.FullName -WorkingDirectory $gameDir `
