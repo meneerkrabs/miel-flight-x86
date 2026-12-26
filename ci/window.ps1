@@ -200,13 +200,27 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
       Snap "t$t"
     }
     $events+=[GameScreen]::Scene()
-    # Ambient change level from the last three settled snapshots (animation, not input).
-    $ambient=0
-    foreach ($s in $timeline[-3..-1]) { if ($s.delta -gt $ambient) {$ambient=$s.delta} }
-    $reaction=$ambient+38
-    # Probe the pointer positions the web hangar uses (640x480): shelf, then back inside.
+    # Ambient change level: the smallest delta of the last three snapshots, so a view
+    # with animation does not mask real reactions and a static view needs only a few.
+    function Ambient {
+      $m=-1
+      foreach ($s in $timeline[-3..-1]) { if ($m -lt 0 -or $s.delta -lt $m) {$m=$s.delta} }
+      return $m
+    }
+    $reaction=(Ambient)+38
+    # Hangar tour with the pointer positions the web build uses (640x480): the door
+    # found in the previous reaction map, then the shared shelf/inside/outside spots.
+    $tour=@(
+      @{x=400;y=240;label='door_400_240'},
+      @{x=53;y=273;label='inside_xy'},
+      @{x=103;y=201;label='outside_xy'},
+      @{x=454;y=168;label='inside_454_168'},
+      @{x=197;y=216;label='shelf_xy'},
+      @{x=53;y=273;label='inside_from_shelf'}
+    )
     try {
-    foreach ($probe in @(@{x=197;y=216;label='shelf_xy'},@{x=53;y=273;label='inside_xy'})) {
+    $index=0
+    foreach ($probe in $tour) {
       if (-not [GameScreen]::Active($GameProcess.Id)) {break}
       [GameScreen]::Scan($GameProcess.Id)
       if ([GameScreen]::dialogs -gt 0) {break}
@@ -214,33 +228,32 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
       Wait 2.5
       Snap $probe.label
       $events+=[GameScreen]::Scene()
-      [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;delivery='relative';delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
+      [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;delivery='relative';delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction);ambient=($reaction-38)})
       [void][GameScreen]::RelMove($GameProcess.Id,320,470)
-      Wait 1
-    }
-    # Reaction map: ordinary clicks on a coarse 4x3 grid, one snapshot each.
-    foreach ($gx in 80,240,400,560) {
-      foreach ($gy in 80,240,400) {
-        if (-not [GameScreen]::Active($GameProcess.Id)) {break}
-        [GameScreen]::Scan($GameProcess.Id)
-        if ([GameScreen]::dialogs -gt 0) {break}
-        [void][GameScreen]::Click($GameProcess.Id,$gx,$gy)
-        Wait 1.2
-        Snap "grid_${gx}_$gy"
-        [void]$pointerProbes.Add(@{x=$gx;y=$gy;label="grid_${gx}_$gy";delivery='relative';delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
-        [void][GameScreen]::RelMove($GameProcess.Id,320,470)
-        Wait 0.6
+      Wait 0.8
+      $index++
+      $reaction=(Ambient)+38
+      # Reaction map of the inside view only, right after the door opened it.
+      if ($index -eq 1) {
+        foreach ($gx in 80,240,400,560) {
+          foreach ($gy in 80,240,400) {
+            if (-not [GameScreen]::Active($GameProcess.Id)) {break}
+            [GameScreen]::Scan($GameProcess.Id)
+            if ([GameScreen]::dialogs -gt 0) {break}
+            [void][GameScreen]::Click($GameProcess.Id,$gx,$gy)
+            Wait 1.2
+            Snap "grid_${gx}_$gy"
+            [void]$pointerProbes.Add(@{x=$gx;y=$gy;label="grid_${gx}_$gy";delivery='relative';delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction);ambient=($reaction-38)})
+            [void][GameScreen]::RelMove($GameProcess.Id,320,470)
+            Wait 0.6
+            $reaction=(Ambient)+38
+          }
+        }
+        [void][GameScreen]::Click($GameProcess.Id,53,273)
+        Wait 2
+        Snap 'inside_after_grid'
+        $events+=[GameScreen]::Scene()
       }
-    }
-    # Keyboard: single ordinary presses, one snapshot each.
-    foreach ($key in @(@{vk=13;scan=28;label='key_enter'},@{vk=32;scan=57;label='key_space'})) {
-      if (-not [GameScreen]::Active($GameProcess.Id)) {break}
-      [void][GameScreen]::RelMove($GameProcess.Id,320,470)
-      [GameScreen]::Tap($GameProcess.Id,$key.vk,$key.scan)
-      Wait 2.5
-      Snap $key.label
-      $events+=[GameScreen]::Scene()
-      [void]$pointerProbes.Add(@{x=$null;y=$null;label=$key.label;delivery='keyboard';delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction)})
     }
     } catch { $events+='pointer_focus_lost' }
     $events+=[GameScreen]::Scene()

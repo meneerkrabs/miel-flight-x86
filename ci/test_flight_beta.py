@@ -1,13 +1,17 @@
 import copy, json, unittest
 from flight_beta import GRID, CLASSES, classify, grid_counts, sample_pixels, reference, extract, compare
 from flight_ci_compare import (
+    layout_summary,
     parse_native,
     parse_web,
     pointer_verdict,
+    reaction,
     screen_verdict,
     similarity,
+    split_jobs,
     telemetry_summary,
     timeline,
+    tour_verdict,
 )
 
 
@@ -142,3 +146,30 @@ class TestCompare(unittest.TestCase):
         self.assertEqual((summary["samples"], summary["total"]), (2, 3))
         self.assertEqual(summary["altitude_change"], 1.0)
         self.assertAlmostEqual(summary["displacement"], 0.5)
+
+    def test_tour_verdict(self):
+        features = parse_web(self.LOG)["features"]
+        settled = {"label": "t22", "delta": 60, "classes": {"green": 456, "red": 106}}
+        door = {"label": "door_400_240", "delta": 764, "classes": {"brown": 500, "green": 268}}
+        self.assertEqual(tour_verdict("door_400_240", door, settled, features)["status"], "OVEREEN")
+        elsewhere = {"label": "door_400_240", "delta": 764, "classes": {"blue": 700, "white": 68}}
+        self.assertEqual(tour_verdict("door_400_240", elsewhere, settled, features)["status"], "AFWIJKING")
+        still = {"label": "door_400_240", "delta": 70, "classes": {"green": 456, "red": 106}}
+        self.assertEqual(tour_verdict("door_400_240", still, settled, features)["status"], "ONBESLIST")
+        self.assertEqual(tour_verdict("door_400_240", None, settled, features)["status"], "ONBESLIST")
+        unknown = {"label": "x", "delta": 764, "classes": {"red": 768}}
+        self.assertEqual(tour_verdict("nowhere", unknown, settled, features)["status"], "ONBESLIST")
+        self.assertEqual(layout_summary(None), None)
+        summary = layout_summary({"keys": ["a", "parts"], "parts": {"len": 9, "items": [{"id": "wing", "x": 1}, {"id": "tail"}] * 9}})
+        self.assertEqual(summary["parts"]["len"], 9)
+        self.assertEqual(len(summary["parts"]["items"]), 3)
+
+    def test_reaction_and_split_jobs(self):
+        self.assertTrue(reaction({"delta": 0}, {"delta": 38}))
+        self.assertFalse(reaction({"delta": 60}, {"delta": 90}))
+        self.assertFalse(reaction({"delta": 60}, {"delta": 97}))
+        self.assertTrue(reaction({"delta": 60}, {"delta": 98}))
+        self.assertIsNone(reaction(None, {"delta": 99}))
+        jobs = split_jobs("a\tstep\t2026Z x\nb\tstep\t2026Z y\na\tstep\t2026Z z")
+        self.assertEqual(sorted(jobs), ["a", "b"])
+        self.assertEqual(jobs["a"].count("\n"), 1)

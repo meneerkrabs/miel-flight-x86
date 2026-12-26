@@ -15,6 +15,8 @@ FEATURE = re.compile(r"Features (\S+) (\{.*\})\s*$")
 TELEMETRY = re.compile(r"Telemetry (\{.*\})\s*$")
 NATIVE = re.compile(r'(\{.*"status":"(?:NATIVE_STARTUP_DIAGNOSTIC_ONLY|FAIL)".*\})\s*$')
 STAGE = re.compile(r"^Stage: (\S+)\s*$")
+LAYOUT = re.compile(r"Layout (\S+) (\{.*\})\s*$")
+NUMSTATE = re.compile(r"Flight state numeric: (\{.*\})\s*$")
 AIRBORNE = re.compile(r"(Airborne: .*)$")
 STATE = re.compile(r"Flight state after script: (\[.*\])\s*$")
 FAILED = re.compile(r"FAILED at (\S+)")
@@ -25,12 +27,20 @@ MATCH = 0.95
 
 def parse_web(text):
     """Collect published feature counts and flight telemetry from a web job log."""
-    out = {"features": {}, "telemetry": None, "airborne": None, "state": None, "failed_at": None, "stages": 0}
+    out = {"features": {}, "layouts": {}, "flight_numeric": None, "telemetry": None, "airborne": None, "state": None, "failed_at": None, "stages": 0}
     for raw in text.splitlines():
         line = raw.split("\t")[-1].strip()
         line = re.sub(r"^\S+Z ", "", line)
         if STAGE.match(line):
             out["stages"] += 1
+            continue
+        m = LAYOUT.search(line)
+        if m:
+            out["layouts"][m.group(1)] = json.loads(m.group(2))
+            continue
+        m = NUMSTATE.search(line)
+        if m:
+            out["flight_numeric"] = json.loads(m.group(1))
             continue
         m = FEATURE.search(line)
         if m:
@@ -187,3 +197,44 @@ def telemetry_summary(telemetry):
         "net_turn": round(turn, 4),
         "status": "GEMETEN",
     }
+
+
+def layout_summary(layout):
+    """Keys and array lengths with up to three compact items; nothing else."""
+    if not layout:
+        return None
+    out = {"keys": layout.get("keys")}
+    for key, value in layout.items():
+        if key == "keys" or not isinstance(value, dict):
+            continue
+        out[key] = {"len": value.get("len"), "items": value.get("items", [])[:3]}
+    return out
+
+
+# Native tour labels mapped to the web snapshot that should match when the
+# same ordinary input has the same effect in both builds.
+TOUR_EXPECT = {
+    "door_400_240": "hangar_inside_entry",
+    "inside_xy": "hangar_inside_53_273",
+    "inside_from_shelf": "hangar_inside_53_273",
+    "inside_454_168": "hangar_inside_454_168",
+    "inside_after_grid": "hangar_inside_53_273",
+    "outside_xy": "hangar_outside_103_201",
+    "shelf_xy": "hangar_shelf_197_216",
+}
+
+
+def tour_verdict(label, after, before, features, threshold=MATCH):
+    """Three-valued verdict for one native tour click against the matching web view."""
+    expected_label = TOUR_EXPECT.get(label)
+    expected = [k for k in features if k == expected_label or k.endswith(":" + expected_label)] if expected_label else []
+    if not after:
+        return {"status": "ONBESLIST", "detail": "geen meting na de klik", "best": []}
+    delta = after.get("delta") or 0
+    if not reaction(before, after):
+        return {"status": "ONBESLIST", "detail": "geen zichtbare reactie (delta %d)" % delta, "best": []}
+    if not expected:
+        return {"status": "ONBESLIST", "detail": "reactie %d; geen web-verwachting voor %s" % (delta, label), "best": []}
+    verdict = screen_verdict(after.get("classes"), features, expected[0], threshold)
+    verdict["detail"] = "reactie %d; %s" % (delta, verdict["detail"])
+    return verdict
