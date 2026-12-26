@@ -39,8 +39,22 @@ LAYOUT = (
     "return o}"
 )
 NUMERIC_STATE = (
-    "()=>{const s=game.state.getCurrentState(),o={keys:Object.keys(s).sort()};"
-    "for(const k of Object.keys(s)){const v=s[k];if(typeof v==='number'&&isFinite(v))o[k]=Math.round(v*100)/100}"
+    "()=>{const s=game.state.getCurrentState(),o={};"
+    "for(const k of ['vitals','hud','camera','weather','control']){const v=s[k];"
+    "if(v&&typeof v==='object'){const q={};for(const e of Object.keys(v)){const w=v[e];"
+    "if(typeof w==='number'&&isFinite(w))q[e]=Math.round(w*100)/100;else if(typeof w==='boolean')q[e]=w;}o[k]=q}}"
+    "return o}"
+)
+# Rendered sprites of the hangar groups: texture keys and integer geometry only, so a
+# drag can be aimed at the same place with ordinary pointer input in both builds.
+SPRITES = (
+    "()=>{const s=game.state.getCurrentState(),o={shelfNumber:s.shelfNumber};"
+    "const grab=g=>!g||!Array.isArray(g.children)?null:g.children.slice(0,40).map(c=>({"
+    "x:Math.round(c.x),y:Math.round(c.y),w:Math.round(c.width||0),h:Math.round(c.height||0),"
+    "key:(typeof c.key==='string'&&/^[A-Za-z0-9_-]+$/.test(c.key))?c.key.slice(0,24):undefined,"
+    "part:(typeof c.part_id==='number')?c.part_id:undefined,vis:!!c.visible}));"
+    "for(const k of ['cast','decorations','background','toolbox','door']){"
+    "const v=s[k];const g=v&&typeof v==='object'?grab(v.children||v):null;if(g)o[k]=g}"
     "return o}"
 )
 # Fixed ordinary keyboard holds, sampled every 250 ms; nothing is written to game state.
@@ -193,6 +207,21 @@ def layout(page, label):
     report("Layout " + label + " " + json.dumps(page.evaluate(LAYOUT), sort_keys=True))
 
 
+def sprites(page, label):
+    """Publish texture keys and integer geometry of the hangar sprite groups."""
+    report("Sprites " + label + " " + json.dumps(page.evaluate(SPRITES), sort_keys=True))
+
+
+def hotspot(page, label, x, y):
+    """Click a candidate hotspot with ordinary input and publish which view it opens."""
+    before = page.evaluate("game.state.getCurrentState().currentView")
+    click(page, x, y)
+    page.wait_for_timeout(600)
+    after = page.evaluate("game.state.getCurrentState().currentView")
+    report("Hotspot %s (%d,%d): %s -> %s" % (label, x, y, before, after))
+    return after
+
+
 def hangar(page):
     page.wait_for_function(
         "game.state.current==='flight_hangar' && game.state.getCurrentState().currentView==='inside'",
@@ -201,6 +230,7 @@ def hangar(page):
     page.wait_for_timeout(2000)
     features(page, "hangar_inside_entry")
     layout(page, "hangar_inside")
+    sprites(page, "hangar_inside")
     for x, y, view in [
         (197, 216, "shelf"),
         (53, 273, "inside"),
@@ -217,6 +247,25 @@ def hangar(page):
         features(page, "hangar_%s_%d_%d" % (view, x, y))
         if view == "shelf":
             layout(page, "hangar_shelf")
+            sprites(page, "hangar_shelf")
+    # Hotspot geometry shared with the native probe: the door from outside at the
+    # native position, and the shelf region around the web position.
+    view = page.evaluate("game.state.getCurrentState().currentView")
+    if view == "inside":
+        view = hotspot(page, "door", 103, 201)
+    if view == "outside":
+        view = hotspot(page, "door", 400, 240)
+        if view != "inside":
+            click(page, 454, 168)
+            page.wait_for_function("game.state.getCurrentState().currentView==='inside'", timeout=7000)
+            view = "inside"
+    if view == "inside":
+        for x, y in [(160, 216), (230, 216), (197, 180), (197, 260)]:
+            view = hotspot(page, "shelf", x, y)
+            if view == "shelf":
+                click(page, 53, 273)
+                page.wait_for_function("game.state.getCurrentState().currentView==='inside'", timeout=7000)
+                view = "inside"
 
 
 def telemetry(page):
@@ -270,10 +319,11 @@ def flight(page):
     )
     a = page.evaluate(SAMPLE)
     report("Airborne numeric fields: " + json.dumps(page.evaluate(NUMERIC), sort_keys=True))
-    report("Flight state numeric: " + json.dumps(page.evaluate(NUMERIC_STATE), sort_keys=True))
+    report("Flight sub-numeric start: " + json.dumps(page.evaluate(NUMERIC_STATE), sort_keys=True))
     features(page, "airborne_start")
     rows = telemetry(page)
     report("Flight state after script: " + json.dumps(page.evaluate(STATE)))
+    report("Flight sub-numeric end: " + json.dumps(page.evaluate(NUMERIC_STATE), sort_keys=True))
     report("Telemetry " + json.dumps({"script": SCRIPT, "rows": rows}, separators=(",", ":")))
     features(page, "airborne_end")
     live = [r for r in rows if r[1] is not None]

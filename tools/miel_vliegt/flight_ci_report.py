@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ci"))
 
 from flight_ci_compare import (  # noqa: E402
+    hotspot_verdict,
     layout_summary,
     matches,
     parse_native,
@@ -124,13 +125,14 @@ def native_section(native: dict | None, info: dict | None) -> tuple[list[str], l
     return lines, blockers
 
 
-def web_section(jobs: dict[str, dict], info: dict | None) -> tuple[list[str], list[str], dict]:
+def web_section(jobs: dict[str, dict], info: dict | None) -> tuple[list[str], list[str], dict, list]:
     lines, blockers = [], []
     features = {}
+    hotspots = []
     lines.append("## Web (mielmonteur.nl, bestaande webworkflow)")
     if not info:
-        blockers.append("Geen voltooie web-run gevonden.")
-        return lines, blockers, features
+        blockers.append("Geen voltooide web-run gevonden.")
+        return lines, blockers, features, hotspots
     lines.append("- Run: %s (`%s`, %s, %s/%s)" % (info["url"], info["headSha"][:7], info["headBranch"], info["status"], info["conclusion"]))
     for name in sorted(jobs):
         web = jobs[name]
@@ -153,6 +155,13 @@ def web_section(jobs: dict[str, dict], info: dict | None) -> tuple[list[str], li
             lines.append("- Kenmerken `%s`: %s" % (label, top(counts, 4)))
         for label, lay in web["layouts"].items():
             lines.append("- Layout `%s`: `%s`" % (label, json.dumps(layout_summary(lay), sort_keys=True)))
+        for label, spr in web["sprites"].items():
+            compact = {k: (v if not isinstance(v, list) else v[:24]) for k, v in spr.items()}
+            lines.append("- Sprites `%s`: `%s`" % (label, json.dumps(compact, sort_keys=True)))
+        for h in web["hotspots"]:
+            lines.append("- Hotspot %s (%d,%d): %s -> %s" % (h["label"], h["x"], h["y"], h["before"], h["after"]))
+        for phase, values in web["sub_numeric"].items():
+            lines.append("- Numerieke vluchttoestand (%s): `%s`" % (phase, json.dumps(values, sort_keys=True)))
         if web["flight_numeric"]:
             lines.append("- Numerieke toestand vlucht: `%s`" % json.dumps(web["flight_numeric"], sort_keys=True))
         if web["airborne"]:
@@ -162,10 +171,12 @@ def web_section(jobs: dict[str, dict], info: dict | None) -> tuple[list[str], li
         summary = telemetry_summary(web["telemetry"])
         if summary:
             lines.append("- Telemetrie: `%s`" % json.dumps(summary, sort_keys=True))
-    return lines, blockers, features
+        if len(web["hotspots"]) > len(hotspots):
+            hotspots = web["hotspots"]
+    return lines, blockers, features, hotspots
 
 
-def compare_section(native: dict | None, features: dict) -> tuple[list[str], list[str]]:
+def compare_section(native: dict | None, features: dict, hotspots: list | None = None) -> tuple[list[str], list[str]]:
     lines, blockers = [], []
     lines.append("## Vergelijking native vs web")
     lines.append("")
@@ -213,6 +224,21 @@ def compare_section(native: dict | None, features: dict) -> tuple[list[str], lis
             blockers.append("De plankenstand (selectie) is native nog niet overeenkomstig bewezen (%s)." % verdict["detail"])
         previous = after
     grid = [p for p in ((native or {}).get("observation", {}).get("pointer_probes") or []) if p["label"].startswith("grid")]
+    if hotspots:
+        lines.append("")
+        lines.append("### Hotspots: gelijke klik, gelijke reactie?")
+        lines.append("")
+        lines.append("| web klik | web reactie | native reactie | oordeel |")
+        lines.append("|---|---|---|---|")
+        probes = {p.get("label"): p for p in ((native or {}).get("observation", {}).get("pointer_probes") or [])}
+        for h in hotspots:
+            label = {"door": "door_%d_%d" % (h["x"], h["y"]), "shelf": ("shelf_xy" if (h["x"], h["y"]) == (197, 216) else "shelf_%d_%d" % (h["x"], h["y"]))}.get(h["label"], h["label"])
+            label = "door_400_240" if (h["label"], h["x"], h["y"]) == ("door", 400, 240) else label
+            probe = probes.get(label)
+            verdict = hotspot_verdict(h, probe, by_label.get(label), flat)
+            native_txt = "niet gemeten op dit punt" if not probe else ("delta %d%s" % (probe.get("delta") or 0, "" if probe.get("reacted") else " (geen reactie)"))
+            lines.append("| %s (%d,%d) | %s -> %s | %s | **%s** — %s |" % (
+                h["label"], h["x"], h["y"], h["before"], h["after"], native_txt, verdict["status"], verdict["detail"]))
     if grid:
         lines.append("")
         lines.append("Reactiekaart (delta per klik; * = reactie boven ambient+38):")
@@ -246,8 +272,8 @@ def build(native_id: int | None, web_id: int | None) -> tuple[str, dict]:
            ""]
     blockers = []
     native_lines, native_blockers = native_section(native, native_info)
-    web_lines, web_blockers, features = web_section(jobs, web_info)
-    compare_lines, compare_blockers = compare_section(native, features)
+    web_lines, web_blockers, features, hotspots = web_section(jobs, web_info)
+    compare_lines, compare_blockers = compare_section(native, features, hotspots)
     blockers += native_blockers + web_blockers + compare_blockers
     out += native_lines + [""] + web_lines + [""] + compare_lines
     out += ["", "## Blokkades", ""] + ["- " + b for b in blockers]

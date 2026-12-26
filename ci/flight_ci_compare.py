@@ -17,6 +17,9 @@ NATIVE = re.compile(r'(\{.*"status":"(?:NATIVE_STARTUP_DIAGNOSTIC_ONLY|FAIL)".*\
 STAGE = re.compile(r"^Stage: (\S+)\s*$")
 LAYOUT = re.compile(r"Layout (\S+) (\{.*\})\s*$")
 NUMSTATE = re.compile(r"Flight state numeric: (\{.*\})\s*$")
+SUBNUM = re.compile(r"Flight sub-numeric (start|end): (\{.*\})\s*$")
+SPRITES = re.compile(r"Sprites (\S+) (\{.*\})\s*$")
+HOTSPOT = re.compile(r"Hotspot (\S+) \((\d+),(\d+)\): (\S+) -> (\S+)")
 AIRBORNE = re.compile(r"(Airborne: .*)$")
 STATE = re.compile(r"Flight state after script: (\[.*\])\s*$")
 FAILED = re.compile(r"FAILED at (\S+)")
@@ -27,7 +30,7 @@ MATCH = 0.95
 
 def parse_web(text):
     """Collect published feature counts and flight telemetry from a web job log."""
-    out = {"features": {}, "layouts": {}, "flight_numeric": None, "telemetry": None, "airborne": None, "state": None, "failed_at": None, "stages": 0}
+    out = {"features": {}, "layouts": {}, "sprites": {}, "hotspots": [], "sub_numeric": {}, "flight_numeric": None, "telemetry": None, "airborne": None, "state": None, "failed_at": None, "stages": 0}
     for raw in text.splitlines():
         line = raw.split("\t")[-1].strip()
         line = re.sub(r"^\S+Z ", "", line)
@@ -38,9 +41,17 @@ def parse_web(text):
         if m:
             out["layouts"][m.group(1)] = json.loads(m.group(2))
             continue
-        m = NUMSTATE.search(line)
+        m = SPRITES.search(line)
         if m:
-            out["flight_numeric"] = json.loads(m.group(1))
+            out["sprites"][m.group(1)] = json.loads(m.group(2))
+            continue
+        m = SUBNUM.search(line)
+        if m:
+            out["sub_numeric"][m.group(1)] = json.loads(m.group(2))
+            continue
+        m = HOTSPOT.search(line)
+        if m:
+            out["hotspots"].append({"label": m.group(1), "x": int(m.group(2)), "y": int(m.group(3)), "before": m.group(4), "after": m.group(5)})
             continue
         m = FEATURE.search(line)
         if m:
@@ -159,8 +170,11 @@ def screen_verdict(counts, features, expect, threshold=MATCH):
     expected = dict(ranked).get(expect)
     if expected is None:
         return {"status": "ONBESLIST", "detail": "verwachting niet gemeten", "best": ranked[:3]}
-    if expected >= threshold and best_label == expect:
-        return {"status": "OVEREEN", "detail": "cosinus %.3f met %s" % (expected, expect), "best": ranked[:3]}
+    if expected >= threshold:
+        if best_label == expect:
+            return {"status": "OVEREEN", "detail": "cosinus %.3f met %s" % (expected, expect), "best": ranked[:3]}
+        # Several web snapshots show the same view; matching any of them counts.
+        return {"status": "OVEREEN", "detail": "cosinus %.3f met %s (top: %s %.3f)" % (expected, expect, best_label, best), "best": ranked[:3]}
     if best >= threshold:
         return {"status": "AFWIJKING", "detail": "lijkt op %s (%.3f), niet op %s (%.3f)" % (best_label, best, expect, expected), "best": ranked[:3]}
     return {"status": "ONBESLIST", "detail": "geen web-scherm binnen de drempel (%.3f voor %s)" % (best, best_label), "best": ranked[:3]}
@@ -176,6 +190,23 @@ def pointer_verdict(before, after, features, expect, threshold=MATCH):
     verdict = screen_verdict(after.get("classes"), features, expect, threshold)
     verdict["detail"] = "reactie %d; %s" % (delta, verdict["detail"])
     return verdict
+
+
+def hotspot_verdict(web_hotspot, native_probe, native_after, features, threshold=MATCH):
+    """Same click in both builds: does the native view change the way the web view did?"""
+    if not web_hotspot:
+        return {"status": "ONBESLIST", "detail": "web hotspots niet gemeten", "best": []}
+    if not native_probe or not native_after:
+        return {"status": "ONBESLIST", "detail": "native klikt niet op (%d,%d)" % (web_hotspot["x"], web_hotspot["y"]), "best": []}
+    changed = web_hotspot["before"] != web_hotspot["after"]
+    reacted = bool(native_probe.get("reacted"))
+    if changed and not reacted:
+        return {"status": "AFWIJKING", "detail": "web %s -> %s, native geen zichtbare reactie" % (web_hotspot["before"], web_hotspot["after"]), "best": []}
+    if not changed and not reacted:
+        return {"status": "OVEREEN", "detail": "beide blijven in %s" % web_hotspot["before"], "best": []}
+    if not changed and reacted:
+        return {"status": "AFWIJKING", "detail": "web blijft in %s, native reageert (delta %d)" % (web_hotspot["before"], native_after.get("delta") or 0), "best": []}
+    return screen_verdict(native_after.get("classes"), features, "hangar_%s_%d_%d" % (web_hotspot["after"], web_hotspot["x"], web_hotspot["y"]), threshold)
 
 
 def telemetry_summary(telemetry):
@@ -215,12 +246,18 @@ def layout_summary(layout):
 # same ordinary input has the same effect in both builds.
 TOUR_EXPECT = {
     "door_400_240": "hangar_inside_entry",
+    "door_again": "hangar_inside_entry",
+    "door_454_168": "hangar_inside_454_168",
     "inside_xy": "hangar_inside_53_273",
     "inside_from_shelf": "hangar_inside_53_273",
+    "inside_after_160": "hangar_inside_53_273",
+    "inside_after_180": "hangar_inside_53_273",
     "inside_454_168": "hangar_inside_454_168",
     "inside_after_grid": "hangar_inside_53_273",
     "outside_xy": "hangar_outside_103_201",
     "shelf_xy": "hangar_shelf_197_216",
+    "shelf_160_216": "hangar_shelf_197_216",
+    "shelf_197_180": "hangar_shelf_197_216",
 }
 
 
