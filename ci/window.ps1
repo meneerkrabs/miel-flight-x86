@@ -17,11 +17,11 @@ public static class GameScreen {
   public struct Rect {public int l,t,r,b;}
   public static int dialogs, surfaces, windows;
   public static string cause="NONE";
-  public static int width,height,children,labels,editCount; public static IntPtr software;
+  public static int width,height,children,labels,editCount; public static IntPtr hardware;
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
-  public static bool Select(){IntPtr result;return SendMessageTimeout(software,245,IntPtr.Zero,null,2,2500,out result)!=IntPtr.Zero;}
+  public static bool Select(){IntPtr result;return SendMessageTimeout(hardware,245,IntPtr.Zero,null,2,2500,out result)!=IntPtr.Zero;}
   public static void Scan(int pid) {
-    windows=dialogs=surfaces=0;cause="NONE";software=IntPtr.Zero;
+    windows=dialogs=surfaces=0;cause="NONE";hardware=IntPtr.Zero;
     EnumWindows((h,p)=>{int id;GetWindowThreadProcessId(h,out id);if(id!=pid||!IsWindowVisible(h))return true;
       windows++;var cls=new StringBuilder(128);GetClassName(h,cls,128);Rect r;GetClientRect(h,out r);
       if(cls.ToString()=="#32770"){
@@ -32,14 +32,14 @@ public static class GameScreen {
           var k=new StringBuilder(120);GetClassName(c,k,120);
           if(k.ToString().ToLowerInvariant()=="edit")edits++;
           if(k.ToString().ToLowerInvariant()=="button"&&IsWindowVisible(c)&&IsWindowEnabled(c)){
-            if(text=="hardware")hw++;if(text=="software"){sw++;choice=c;}
+            if(text=="hardware"){hw++;choice=c;}if(text=="software")sw++;
           }
           if(text.Contains("sound")||text.Contains("audio")||text.Contains("geluid"))cause="AUDIO";
           else if(text.Contains("direct3d")||text.Contains("directdraw")||text.Contains("video"))cause="DISPLAY";
           else if(text.Contains("cd-rom")||text.Contains("disc"))cause="MEDIA";
           return true;},IntPtr.Zero);
         width=r.r;height=r.b;children=n;labels=hw+sw;editCount=edits;
-        if(r.r==318 && r.b==140 && n==3 && edits==1 && hw==1 && sw==1){software=choice;cause="RENDERER_CHOICE";}
+        if(r.r==318 && r.b==140 && n==3 && edits==1 && hw==1 && sw==1){hardware=choice;cause="RENDERER_CHOICE";}
       } else if(r.r>=640 && r.b>=480) surfaces++;
       return true;},IntPtr.Zero);
   }
@@ -52,7 +52,7 @@ $selected=$false
 if ([GameScreen]::dialogs -eq 1 -and [GameScreen]::cause -eq 'RENDERER_CHOICE') {
   $selected=[GameScreen]::Select()
   $exited=$GameProcess.WaitForExit(15000)
-  if ($exited) {return @{dialogs=0;game_sized_clients=0;software_selected=$selected;exit_code=$GameProcess.ExitCode}}
+  if ($exited) {return @{dialogs=0;game_sized_clients=0;hardware_selected=$selected;exit_code=$GameProcess.ExitCode}}
   [GameScreen]::Scan($GameProcess.Id)
 }
-@{software_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause}
+@{hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause}

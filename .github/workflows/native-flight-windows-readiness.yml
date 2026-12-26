@@ -162,6 +162,11 @@ jobs:
               $cdMounted = $false
             }
             if (-not $cdMounted) { $stage = 'cd-mount'; throw 'ISO mount unavailable' }
+            foreach ($service in @('AudioEndpointBuilder','Audiosrv')) {
+              Start-Service $service -ErrorAction SilentlyContinue
+            }
+            Add-Type -Name Devices -Namespace Flight -MemberDefinition '[System.Runtime.InteropServices.DllImport("winmm.dll")] public static extern uint waveOutGetNumDevs();'
+            Write-Output ('Audio output count: ' + [Flight.Devices]::waveOutGetNumDevs())
             $stage = 'native-startup'
             $process = Start-Process -FilePath $game.FullName -WorkingDirectory $gameDir `
               -PassThru -ErrorAction Stop

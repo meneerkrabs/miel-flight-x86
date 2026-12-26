@@ -95,7 +95,7 @@ def click(page, x, y):
 def hangar(page):
     page.wait_for_function(
         "game.state.current==='flight_hangar' && game.state.getCurrentState().currentView==='inside'",
-        timeout=55000,
+        timeout=90000,
     )
     page.wait_for_timeout(2000)
     for x, y, view in [
@@ -224,6 +224,9 @@ def run():
             )
             stage = "world selector"
             print("Stage: " + stage, flush=True)
+            page.wait_for_function(
+                "!game.load.isLoading&&game.state._created", timeout=60000
+            )
             page.wait_for_timeout(3200)
             page.keyboard.press("w")
             page.wait_for_function("game.state.current==='worldselect'", timeout=12000)
@@ -237,8 +240,20 @@ def run():
             if unlocked:
                 stage = "hangar"
                 print("Stage: " + stage, flush=True)
-                page.wait_for_timeout(2000)
+                page.wait_for_function(
+                    "game.state.current==='worldselect'&&!game.load.isLoading&&game.state._created&&game.input.enabled",
+                    timeout=60000,
+                )
+                page.wait_for_timeout(1800)
                 click(page, 316, 65)
+                if page.evaluate(
+                    "game.state.current==='worldselect' && !game.load.isLoading"
+                ):
+                    page.wait_for_timeout(1800)
+                    if page.evaluate(
+                        "game.state.current==='worldselect' && !game.load.isLoading"
+                    ):
+                        click(page, 316, 65)
                 page.wait_for_function(
                     "['flight_intro','flight_hangar'].includes(game.state.current)",
                     timeout=45000,
