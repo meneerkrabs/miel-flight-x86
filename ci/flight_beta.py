@@ -4,7 +4,15 @@ import hashlib, json, os, re, sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from flight_replay import RECEIPTS, observation as replay_observation, steps_of, validate_recording
+from flight_replay import (
+    RECEIPTS,
+    REGION_BOX,
+    REGION_SIDE,
+    REGION_TOLERANCE,
+    observation as replay_observation,
+    steps_of,
+    validate_recording,
+)
 
 ROOT = Path(__file__).resolve().parents[1] / "content/miel_vliegt"
 REPLAY_DIR = Path(__file__).resolve().parent / "replay"
@@ -275,6 +283,31 @@ def recording(name):
     return doc
 
 
+def region_pixels(page, points):
+    """REGION_SIDE^2 samples of a REGION_BOX square around each point; kept in memory only."""
+    import io
+
+    from PIL import Image
+
+    box = page.locator("canvas").first.bounding_box()
+    image = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+    out = []
+    for cx, cy in points:
+        samples = []
+        for j in range(REGION_SIDE):
+            for i in range(REGION_SIDE):
+                x = cx - REGION_BOX // 2 + (2 * i + 1) * REGION_BOX // (2 * REGION_SIDE)
+                y = cy - REGION_BOX // 2 + (2 * j + 1) * REGION_BOX // (2 * REGION_SIDE)
+                samples.append(image.getpixel((int(box["x"] + x * box["width"] / 640), int(box["y"] + y * box["height"] / 480))))
+        out.append(samples)
+    return out
+
+
+def region_changes(before, after):
+    """Per region how many samples changed by more than REGION_TOLERANCE on any channel."""
+    return [sum(max(abs(p - q) for p, q in zip(a, b)) > REGION_TOLERANCE for a, b in zip(old, new)) for old, new in zip(before, after)]
+
+
 def perform(page, step):
     """One ordinary input step in the 640x480 client space, then the settle time."""
     data = step.get("input") or {"type": "wait", "ms": step.get("settle_ms", 1200)}
@@ -330,7 +363,11 @@ def replay(page, doc, phase):
             row["before"]["classes"] = features(page, label + "_before")
         elif kind in ("click", "drag"):
             row["before"]["classes"] = previous_classes
+        points = step.get("regions")
+        old = region_pixels(page, points) if points else None
         perform(page, step)
+        if points:
+            row["regions"] = region_changes(old, region_pixels(page, points))
         expected = step.get("expect_view")
         if expected:
             try:

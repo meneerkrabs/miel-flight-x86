@@ -255,7 +255,8 @@ def replay_section(native: dict | None, web: dict | None, native_info: dict | No
     """
     lines, blockers, parts = [], [], []
     executed = list((native or {}).get("observation", {}).get("recordings") or [])
-    for name, phase in (web or {}).get("recordings", {}):
+    for key in (web or {}).get("recordings", {}):
+        name = key.split("/")[0]
         if name not in executed:
             executed.append(name)
     lines.append("## Gedeelde replay (zelfde invoer in beide builds)")

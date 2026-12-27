@@ -33,7 +33,7 @@
     {"id": "inside_after_180", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
     {"id": "shelf_230_216", "input": {"type": "click", "x": 230, "y": 216}, "settle_ms": 2500},
     {"id": "inside_after_230", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
-    {"id": "shelf_197_260", "input": {"type": "click", "x": 197, "y": 260}, "settle_ms": 2500}
+    {"id": "shelf_197_260", "input": {"type": "click", "x": 197, "y": 260}, "settle_ms": 2500, "align": {"native": [{"input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500}]}}
   ],
   "teardown": {
     "web": {

@@ -37,6 +37,10 @@ door de login-diagnostiek in `ci/window.ps1` uitgevoerd, niet uit het bestand ge
 `window.ps1` kent `key.hold_ms` en `move`-zonder-reset nog niet; gebruik in gedeelde stappen
 alleen `click`, `drag`, `wait`, `type` en `key` zonder `hold_ms`.
 
+`regions` (bij een sleepstap): `[bron, doel, controle]`. Beide probes nemen rond elk punt 16x16
+monsters in een vak van 64x64 en publiceren alleen hoeveel er veranderden (>32 op een kanaal).
+Een vak telt als veranderd vanaf 26 van 256. Verandert het controlevak, dan is de uitslag ONBESLIST.
+
 ## Observatie (wat één build publiceert)
 
 ```json

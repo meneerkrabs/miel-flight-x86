@@ -103,6 +103,28 @@ public static class GameScreen {
     return "red";
   }
   static uint[] previous;
+  // Local change measurement (same box, sample count and tolerance as ci/flight_replay.py).
+  // Samples stay in memory; only the number of changed samples leaves this host.
+  static uint[][] regionStart;
+  static uint[][] Regions(int[] xy){
+    var dc=GetDC(client);var all=new uint[xy.Length/2][];
+    try{ for(int n=0;n<all.Length;n++){all[n]=new uint[256];
+      for(int j=0;j<16;j++)for(int i=0;i<16;i++){
+        int x=xy[2*n]-32+(2*i+1)*2,y=xy[2*n+1]-32+(2*j+1)*2;
+        all[n][j*16+i]=GetPixel(dc,x*clientWidth/640,y*clientHeight/480);}}
+    } finally {ReleaseDC(client,dc);}
+    return all;
+  }
+  public static void RegionStart(int[] xy){regionStart=Regions(xy);}
+  public static int[] RegionChanges(int[] xy){
+    var now=Regions(xy);var result=new int[now.Length];
+    for(int n=0;n<now.Length;n++)for(int s=0;s<256;s++){
+      uint a=regionStart[n][s],b=now[n][s];
+      int dr=Math.Abs((int)(a&255)-(int)(b&255)),dg=Math.Abs((int)((a>>8)&255)-(int)((b>>8)&255)),db=Math.Abs((int)((a>>16)&255)-(int)((b>>16)&255));
+      if(Math.Max(dr,Math.Max(dg,db))>32)result[n]++;
+    }
+    return result;
+  }
   public static Dictionary<string,int> counts=new Dictionary<string,int>();
   public static void Measure(int pid){
     int id;GetWindowThreadProcessId(client,out id);if(id!=pid||client==IntPtr.Zero)return;
@@ -228,6 +250,11 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
         [GameScreen]::Scan($GameProcess.Id)
         if ([GameScreen]::dialogs -gt 0) { break }
         $i=$step.input
+        $points=$null
+        if ($null -ne $step.regions) {
+          $points=[int[]]@($step.regions | ForEach-Object { $_[0]; $_[1] })
+          [void][GameScreen]::RegionStart($points)
+        }
         if ($null -ne $i) {
           switch ([string]$i.type) {
             'wait' { Wait (([double]$i.ms)/1000) }
@@ -241,7 +268,9 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
         }
         if ($step.settle_ms) { Wait (([double]$step.settle_ms)/1000) }
         $label=[string]$step.id
+        if ($null -ne $points) { [void][GameScreen]::RelMove($GameProcess.Id,320,470); Wait 0.8 }
         Snap $label
+        if ($null -ne $points) { $timeline[$timeline.Count-1].regions=@([GameScreen]::RegionChanges($points)) }
         $events+=[GameScreen]::Scene()
         $px=$i.x; $py=$i.y
         if ([string]$i.type -eq 'drag') { $px=$i.from[0]; $py=$i.from[1] }
