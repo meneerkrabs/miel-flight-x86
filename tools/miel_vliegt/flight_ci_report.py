@@ -138,6 +138,15 @@ def native_section(native: dict | None, info: dict | None) -> tuple[list[str], l
                 probe.get("delta") or 0, "ja" if probe.get("reacted") else "nee", top(classes)))
     else:
         blockers.append("Geen pointermetingen: het login-scherm is niet herkend of de invoer had geen focus.")
+    for scan in observation.get("scans") or []:
+        hits = scan.get("hits") or []
+        hits = [hits] if isinstance(hits, dict) else hits
+        lines.append("")
+        lines.append("- Native zoekscan na `%s`: %s punten geprobeerd%s; verplaatsbaar: %s" % (
+            scan.get("step"), scan.get("tried"), " (afgebroken: view veranderde)" if scan.get("aborted") else "",
+            ", ".join("(%d,%d) %d/256" % (h["x"], h["y"], h["changed"]) for h in hits) or "geen"))
+        if not hits:
+            blockers.append("Native zoekscan na %s vond geen verplaatsbaar punt (%s geprobeerd): slepen native onbewezen." % (scan.get("step"), scan.get("tried")))
     if not observation.get("login_submitted"):
         blockers.append("Naamkeuze is niet uitgevoerd (login-scherm niet als blauw herkend of focus ontbrak).")
     return lines, blockers

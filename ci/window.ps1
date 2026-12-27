@@ -196,6 +196,7 @@ $events+=[GameScreen]::Scene()
 $timeline=New-Object System.Collections.ArrayList
 $pointerProbes=New-Object System.Collections.ArrayList
 $executed=New-Object System.Collections.ArrayList
+$scans=New-Object System.Collections.ArrayList
 $loginSubmitted=$false
 function Snap($label) {
   [GameScreen]::Measure($GameProcess.Id)
@@ -289,6 +290,28 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
           Snap ([string]$step.id+'_aligned')
         }
         $reaction=(Ambient)+38
+        # Native-only discovery: short drags from grid points, to find where the original
+        # has something movable. Only coordinates and changed-sample counts are kept.
+        if ($null -ne $step.scan) {
+          $hits=New-Object System.Collections.ArrayList; $tried=0; $aborted=$false
+          foreach ($y in @($step.scan.y)) {
+            foreach ($x in @($step.scan.x)) {
+              if ($aborted -or -not [GameScreen]::Active($GameProcess.Id)) { continue }
+              $pt=[int[]]@([int]$x,[int]$y)
+              [GameScreen]::Measure($GameProcess.Id)
+              [GameScreen]::RegionStart($pt)
+              [void][GameScreen]::Drag($GameProcess.Id,[int]$x,[int]$y,[int]$x,([int]$y+[int]$step.scan.dy),8)
+              [void][GameScreen]::RelMove($GameProcess.Id,320,470)
+              Wait 0.9
+              $tried++
+              $changed=@([GameScreen]::RegionChanges($pt))[0]
+              [GameScreen]::Measure($GameProcess.Id)
+              if ([GameScreen]::delta -gt 300) { $aborted=$true }
+              if ($changed -ge 26) { [void]$hits.Add(@{x=[int]$x;y=[int]$y;changed=$changed;view_changed=$aborted}) }
+            }
+          }
+          [void]$scans.Add(@{step=$label;tried=$tried;aborted=$aborted;hits=@($hits)})
+        }
       }
     }
     } catch { $m=[string]$_.Exception.Message; if ($m.Length -gt 48) { $m=$m.Substring(0,48) }; $events+=('replay_stopped_'+$m) }
@@ -297,4 +320,4 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
 }
 $GameProcess.Refresh()
 if ($GameProcess.HasExited) {throw 'process ended'}
-@{desktop_height=[GameScreen]::GetSystemMetrics(1);visual_candidates=$events;client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause;login_submitted=$loginSubmitted;recordings=@($executed);timeline=$timeline;pointer_probes=$pointerProbes}
+@{desktop_height=[GameScreen]::GetSystemMetrics(1);visual_candidates=$events;client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause;login_submitted=$loginSubmitted;recordings=@($executed);scans=@($scans);timeline=$timeline;pointer_probes=$pointerProbes}
