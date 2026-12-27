@@ -1,9 +1,8 @@
 """Bounded live UI probes and count-only comparison. Never transfer game assets."""
 
-import json, math, os, random, subprocess, sys, time
+import json, math, os, random, sys
 from pathlib import Path
 from flight_ci_compare import (
-    parse_native,
     parse_web,
     timeline,
     tour_verdict,
@@ -86,38 +85,40 @@ def emit(line):
             print("- " + line, file=f)
 
 
+def web_probe():
+    from flight_beta import run
+
+    if os.environ["REQUIRE_FIXTURE"] != "regression":
+        return run()
+    import contextlib, io
+
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = run()
+    print(buf.getvalue(), end="")
+    if rc:
+        return rc
+    w = parse_web(buf.getvalue())
+    data = {
+        "sha": os.environ["GITHUB_SHA"],
+        "attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+        "features": w["features"],
+        "hotspots": w["hotspots"],
+    }
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        print("metrics=" + json.dumps(data, separators=(",", ":")), file=out)
+    return 0
+
+
 def diff():
-    def gh(endpoint):
-        return subprocess.check_output(
-            ["gh", "api", "repos/meneerkrabs/miel-flight-x86/actions/" + endpoint],
-            text=True,
-            timeout=45,
-            stderr=subprocess.DEVNULL,
-        )
-
-    run = int(os.environ["GITHUB_RUN_ID"])
-    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
-    jobs = json.loads(gh(f"runs/{run}/attempts/{attempt}/jobs?per_page=100"))["jobs"]
-
-    def fetch(label):
-        matches = [
-            j
-            for j in jobs
-            if j["name"].endswith(label)
-            and j["conclusion"] == "success"
-            and j["head_sha"] == os.environ["GITHUB_SHA"]
-        ]
-        if len(matches) != 1:
-            raise ValueError("missing or duplicate job")
-        for i in range(5):
-            try:
-                return gh("jobs/%d/logs" % matches[0]["id"])
-            except subprocess.SubprocessError:
-                time.sleep(5)
-        raise RuntimeError("job log unavailable")
-
-    native = parse_native(fetch("extract-in-one-job"))
-    web = parse_web(fetch("web-contract (regression)"))
+    native = json.loads(os.environ["NATIVE_METRICS"])
+    web = json.loads(os.environ["WEB_METRICS"])
+    for doc in (native, web):
+        if (
+            doc["sha"] != os.environ["GITHUB_SHA"]
+            or doc["attempt"] != os.environ["GITHUB_RUN_ATTEMPT"]
+        ):
+            raise ValueError("stale evidence")
     if not native or not all(
         native.get(k) is True
         for k in ("iso_sha256_matched", "executable_sha256_matched")
@@ -173,9 +174,12 @@ def exercise(page, world, click):
     page.keyboard.press("w")
     wait("worldselect")
     click(page, 416, 215)
-    page.wait_for_function("['zee_intro','shipyard_hall'].includes(game.state.current)&&game.state._created&&!game.load.isLoading",timeout=70000)
+    page.wait_for_function(
+        "['zee_intro','shipyard_hall'].includes(game.state.current)&&game.state._created&&!game.load.isLoading",
+        timeout=70000,
+    )
     if page.evaluate("game.state.current==='zee_intro'"):
-        page.keyboard.press('Enter')
+        page.keyboard.press("Enter")
     wait("shipyard_hall")
     step(136, 355, "blueprint")
     explore("blueprint")
@@ -206,6 +210,8 @@ def exercise(page, world, click):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "web":
+        sys.exit(web_probe())
     if sys.argv[1] == "diff":
         sys.exit(diff())
     doc = json.loads(Path("ci/coverage-nl.json").read_text())

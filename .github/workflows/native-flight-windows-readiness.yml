@@ -3,6 +3,10 @@ name: Native Flight Windows extraction readiness
 on:
   workflow_dispatch:
   workflow_call:
+    outputs:
+      metrics:
+        description: Aggregate counts from the native probe
+        value: ${{ jobs.extract-in-one-job.outputs.metrics }}
     secrets:
       ISO_GPG_PASSPHRASE:
         required: true
@@ -12,6 +16,8 @@ permissions:
 
 jobs:
   extract-in-one-job:
+    outputs:
+      metrics: ${{ steps.native.outputs.metrics }}
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -19,6 +25,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Probe private game extraction without an artifact
+        id: native
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -238,5 +245,9 @@ jobs:
             $finalResult = @{status='FAIL'; stage='cleanup'; artifact_count=0}
           }
           $finalResult | ConvertTo-Json -Compress -Depth 8 | Write-Output
+          if ($finalResult.status -eq 'NATIVE_STARTUP_DIAGNOSTIC_ONLY') {
+            $metric = @{sha=$env:GITHUB_SHA;attempt=$env:GITHUB_RUN_ATTEMPT;iso_sha256_matched=$finalResult.iso_sha256_matched;executable_sha256_matched=$finalResult.executable_sha256_matched;observation=@{timeline=$finalResult.observation.timeline;pointer_probes=$finalResult.observation.pointer_probes}}
+            "metrics=$($metric | ConvertTo-Json -Depth 8 -Compress)" >> $env:GITHUB_OUTPUT
+          }
           if ($finalResult.status -eq 'FAIL') { exit 1 }
           if ($finalResult.observation.dialogs -gt 0 -or $finalResult.observation.game_sized_clients -lt 1 -or $finalResult.observation.sample_colors -lt 16 -or -not $finalResult.observation.hardware_selected) { exit 2 }
