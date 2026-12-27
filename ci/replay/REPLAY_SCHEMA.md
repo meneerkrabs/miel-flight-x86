@@ -41,6 +41,11 @@ alleen `click`, `drag`, `wait`, `type` en `key` zonder `hold_ms`.
 monsters in een vak van 64x64 en publiceren alleen hoeveel er veranderden (>32 op een kanaal).
 Een vak telt als veranderd vanaf 26 van 256. Verandert het controlevak, dan is de uitslag ONBESLIST.
 
+`scan` (alleen uitgevoerd door de native probe, na de stap): `{"x": [], "y": [], "dy": -60}`. Vanaf elk
+rasterpunt een korte sleep; gepubliceerd worden alleen punten waar het vak eromheen veranderde.
+Stopt zodra het hele scherm wisselt. De scan verandert de stand van het origineel: stappen erna
+zijn niet meer vergelijkbaar met het web.
+
 ## Observatie (wat één build publiceert)
 
 ```json
