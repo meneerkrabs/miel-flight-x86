@@ -198,6 +198,7 @@ $pointerProbes=New-Object System.Collections.ArrayList
 $executed=New-Object System.Collections.ArrayList
 $scans=New-Object System.Collections.ArrayList
 $loginSubmitted=$false
+$pickup=$null
 function Snap($label) {
   [GameScreen]::Measure($GameProcess.Id)
   [void]$timeline.Add(@{label=$label;classes=[GameScreen]::counts;delta=[GameScreen]::delta;distinct=[GameScreen]::colors;scene=[GameScreen]::Scene()})
@@ -224,6 +225,24 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
       Snap "t$t"
     }
     $events+=[GameScreen]::Scene()
+    # Probe selection (MIEL_PROBE, validated by the workflow): 'pickup' runs the
+    # native-only hangar pick-up probe instead of the shared recordings, from the
+    # post-login outside view (scene 'unknown'; the login screen is 'login_candidate').
+    # It changes the hangar, so the two never run together.
+    $recordings=@('hangar_tour','montage')
+    if ($env:MIEL_PROBE -eq 'pickup') {
+      $recordings=@()
+      $scene=[GameScreen]::Scene()
+      if ($scene -ne 'login_candidate') {
+        $events+='pickup_probe'
+        try {
+          $out = @(& (Join-Path $PSScriptRoot 'pickup.ps1') -GameProcess $GameProcess)
+          if ($out.Count -ne 1) { $events+=('pickup_output_'+$out.Count) }
+          $pickup = @($out | Where-Object { $_ -is [hashtable] }) | Select-Object -First 1
+        } catch { $m=[string]$_.Exception.Message; if ($m.Length -gt 48) { $m=$m.Substring(0,48) }; $events+=('pickup_stopped_'+$m) }
+      } else { $events+='pickup_skipped_login' }
+      $events+=[GameScreen]::Scene()
+    }
     # Ambient change level: the smallest delta of the last three snapshots, so a view
     # with animation does not mask real reactions and a static view needs only a few.
     function Ambient {
@@ -239,7 +258,7 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
     # recording's native setup; only the shared steps run here.
     $VK=@{Enter=@(0x0D,28);Shift=@(0x10,42);Escape=@(0x1B,1);Space=@(0x20,57);ArrowDown=@(0x28,80);ArrowUp=@(0x26,72);ArrowLeft=@(0x25,75);ArrowRight=@(0x27,77);w=@(0x57,17)}
     try {
-    foreach ($name in @('hangar_tour','montage')) {
+    foreach ($name in $recordings) {
       $path=Join-Path $PSScriptRoot ('replay/'+$name+'.json')
       if (-not (Test-Path $path)) { continue }
       $rec=$null
@@ -320,4 +339,4 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
 }
 $GameProcess.Refresh()
 if ($GameProcess.HasExited) {throw 'process ended'}
-@{desktop_height=[GameScreen]::GetSystemMetrics(1);visual_candidates=$events;client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause;login_submitted=$loginSubmitted;recordings=@($executed);scans=@($scans);timeline=$timeline;pointer_probes=$pointerProbes}
+@{desktop_height=[GameScreen]::GetSystemMetrics(1);visual_candidates=$events;client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause;login_submitted=$loginSubmitted;recordings=@($executed);pickup=$pickup;scans=@($scans);timeline=$timeline;pointer_probes=$pointerProbes}
