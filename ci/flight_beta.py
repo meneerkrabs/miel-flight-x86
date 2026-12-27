@@ -1,6 +1,6 @@
 """Read the deployed beta; never treat a static contract as a gameplay trace."""
 
-import hashlib, json, os, re, sys
+import hashlib, json, os, re, sys, time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -91,6 +91,29 @@ RECEIPT = (
     "()=>{const s=game.state.getCurrentState(),r=s&&s.lastBarnDragReceipt;"
     "return r&&typeof r.status==='string'?r.status:null}"
 )
+# Where the page was when the probe failed: a state name, flags and counts only.
+# The menu and world-selector timeouts have no established cause; this is what the
+# next failure publishes so the cause can be read from the log instead of guessed.
+AT_FAILURE = (
+    "()=>{const g=window.game,s=g&&g.state,n=s&&typeof s.current==='string'&&/^[A-Za-z0-9_-]{1,32}$/.test(s.current)?s.current:null;"
+    "return {game:!!g,state:n,created:!!(s&&s._created),loading:!!(g&&g.load&&g.load.isLoading),"
+    "input:!!(g&&g.input&&g.input.enabled),ready:document.readyState,login:location.pathname.endsWith('login.html'),"
+    "resources:performance.getEntriesByType('resource').length}}"
+)
+
+
+def failure_state(page, failed, began):
+    out = {"after_s": int(time.monotonic() - began), "request_failed": len(failed)}
+    by_type = {}
+    for kind in failed:
+        by_type[kind] = by_type.get(kind, 0) + 1
+    out["failed_types"] = by_type
+    if page is not None:
+        try:
+            out.update(page.evaluate(AT_FAILURE))
+        except Exception as error:
+            out["evaluate"] = type(error).__name__
+    return json.dumps(out, sort_keys=True)
 
 
 def classify(r, g, b):
@@ -455,9 +478,12 @@ def telemetry(page):
     return rows
 
 
-def flight(page):
-    import math
+def takeoff(page):
+    """Hangar inside to airborne by ordinary input; returns the first position sample.
 
+    The state right after this is the sweep start condition 'rest': airborne, no key
+    held yet. flight() continues from here with the fixed telemetry script.
+    """
     if view(page) == "inside":
         click(page, 103, 201)
     page.wait_for_function("game.state.getCurrentState().currentView==='outside'")
@@ -479,6 +505,13 @@ def flight(page):
     report("Airborne numeric fields: " + json.dumps(page.evaluate(NUMERIC), sort_keys=True))
     report("Flight sub-numeric start: " + json.dumps(page.evaluate(NUMERIC_STATE), sort_keys=True))
     features(page, "airborne_start")
+    return a
+
+
+def flight(page):
+    import math
+
+    a = takeoff(page)
     rows = telemetry(page)
     report("Flight state after script: " + json.dumps(page.evaluate(STATE)))
     report("Flight sub-numeric end: " + json.dumps(page.evaluate(NUMERIC_STATE), sort_keys=True))
@@ -511,6 +544,8 @@ def run():
     saved = profile(os.environ.pop("MIEL_FLIGHT_FIXTURE", ""))
     pw = os.environ.pop("MIEL_BETA_PASSWORD", "")
     ref = reference()
+    began = time.monotonic()
+    page, failed = None, []
     stage = "browser"
     print("Stage: " + stage, flush=True)
     if os.getenv("REQUIRE_FIXTURE") in ("regression", "airborne", "boat") and not saved:
@@ -526,6 +561,7 @@ def run():
                 viewport={"width": 640, "height": 480},
             )
             page = ctx.new_page()
+            page.on("requestfailed", lambda r: failed.append(r.resource_type))
 
             def allow(r):
                 u = r.request.url
@@ -681,6 +717,7 @@ def run():
     except Exception as error:
         print(type(error).__name__, flush=True)
         report("FAILED at " + stage + " (" + type(error).__name__ + ")")
+        report("At failure: " + failure_state(page, failed, began))
         return 1
     finally:
         report(

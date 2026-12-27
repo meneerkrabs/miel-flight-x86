@@ -223,6 +223,75 @@ class Hook(unittest.TestCase):
             self.assertEqual(sr.game(), 0)
             self.assertIs(semantic_paths.motion, sr.drive)
             self.assertIsNot(flight_beta.hangar, hangar)
+            self.assertIs(flight_beta.flight, flight_beta.takeoff)
+
+    def test_rest_starts_airborne_without_the_telemetry_script(self):
+        import flight_beta
+
+        class Keyboard:
+            def __init__(self):
+                self.held, self.pressed = [], []
+
+            def down(self, key):
+                self.held.append(key)
+
+            def up(self, key):
+                self.held.remove(key)
+
+            def press(self, key):
+                self.pressed.append(key)
+
+        class Page:
+            def __init__(self):
+                self.keyboard = Keyboard()
+
+            def evaluate(self, script, *args):
+                return "outside" if script is flight_beta.VIEW else [0.0, 0.0, 0.0, 0.0]
+
+            def wait_for_function(self, *args, **kwargs):
+                pass
+
+            def wait_for_timeout(self, *args):
+                pass
+
+            def locator(self, *args):
+                return self
+
+            @property
+            def first(self):
+                return self
+
+            def bounding_box(self):
+                return {"x": 0, "y": 0, "width": 640, "height": 480}
+
+            @property
+            def mouse(self):
+                return self
+
+            def click(self, *args, **kwargs):
+                pass
+
+        with mock.patch.object(flight_beta, "run", return_value=0), mock.patch.object(
+            flight_beta, "telemetry"
+        ) as telemetry, mock.patch.object(flight_beta, "features"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sr.game(), 0)
+            page = Page()
+            self.assertEqual(flight_beta.flight(page), [0.0, 0.0, 0.0, 0.0])
+        # Airborne, nothing held: the sweep's first input is its own first step.
+        telemetry.assert_not_called()
+        self.assertEqual(page.keyboard.held, [])
+        self.assertEqual(page.keyboard.pressed, ["Shift"])
+        self.assertEqual(sr.start_steps("plane", "rest"), [])
+
+    def test_child_shows_every_stage_and_the_failure_state(self):
+        done = mock.Mock(returncode=1, stderr="", stdout=(
+            "Stage: browser\nDeployed bundle SHA256: abc\nStage: menu\nAt failure: {\"state\": \"boot\"}\n"
+            "FAILED at menu (TimeoutError)\nHangar and flight parity: NOT PROVEN.\n"))
+        out = io.StringIO()
+        with mock.patch.object(sr.subprocess, "run", return_value=done), contextlib.redirect_stdout(out):
+            self.assertIsNone(sr.child({"SWEEP_SEED": "1"}))
+        self.assertEqual(out.getvalue().splitlines(), [
+            "Stage: browser", "Stage: menu", 'At failure: {"state": "boot"}', "FAILED at menu (TimeoutError)"])
 
 
 OUTSIDE = {"green": 456, "red": 312}

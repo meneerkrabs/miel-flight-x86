@@ -246,7 +246,9 @@ def game():
     """One game process: the shared web probe with the sweep in place of the fixed checks.
 
     Hooked from outside so ci/flight_beta.py stays untouched: the hangar tour is
-    skipped (only the ready view is awaited) and `motion` is the sweep driver.
+    skipped (only the ready view is awaited), takeoff ends at airborne without the
+    fixed telemetry script (that script held keys for nine seconds, so 'rest' used to
+    start mid-flight), and `motion` is the sweep driver.
     """
     import flight_beta, semantic_paths
 
@@ -258,6 +260,7 @@ def game():
         page.wait_for_timeout(2000)
 
     flight_beta.hangar = ready
+    flight_beta.flight = flight_beta.takeoff
     semantic_paths.motion = drive
     return flight_beta.run()
 
@@ -286,8 +289,10 @@ def child(extra):
         return None
     lines = [l for l in done.stdout.splitlines() if l.startswith(RESULT)]
     if len(lines) != 1:
-        for l in done.stdout.splitlines()[-6:]:
-            if l.startswith(("Stage: ", "FAILED at ")):
+        # Stages and the failure state are short diagnostic lines without secrets;
+        # the orchestrator shows them all so a timeout can be read, not guessed.
+        for l in done.stdout.splitlines():
+            if l.startswith(("Stage: ", "FAILED at ", "At failure: ")):
                 print(l, flush=True)
         return None
     return json.loads(lines[0][len(RESULT):])
