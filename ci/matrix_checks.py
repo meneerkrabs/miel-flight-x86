@@ -124,6 +124,11 @@ def diff():
         for k in ("iso_sha256_matched", "executable_sha256_matched")
     ):
         raise ValueError("unverified edition")
+    if os.getenv("SEMANTIC_SEED"):
+        from semantic_paths import assess_paths
+
+        if not assess_paths(native, web, int(os.environ["SEMANTIC_SEED"]), emit):
+            return 1
     results = paired(native, web)
     for k, v in results.items():
         emit("Flight hangar colour-grid transition / " + k + ": " + v)
@@ -163,10 +168,19 @@ def exercise(page, world, click):
             raise RuntimeError("hover changed scene")
         emit(f"Hover sweep: 24 samples, seed {seed}")
 
+    from semantic_paths import target, motion
+
+    seed = int(os.environ.get("SEMANTIC_SEED") or os.environ.get("SEED", "17"))
+
+    def act(verb, destination):
+        emit("Semantic action: " + verb)
+        step(*target(verb, "web"), destination)
+
     if world == "car":
         explore("garage")
-        step(521, 89, "junk")
-        step(32, 214, "garage")
+        for _ in range(1 + seed % 3):
+            act("visit_scrapyard", "junk")
+            act("return_to_garage", "garage")
         emit("Car: garage to scrapyard and back.")
         return
     if world != "boat":
@@ -181,11 +195,13 @@ def exercise(page, world, click):
     if page.evaluate("game.state.current==='zee_intro'"):
         page.keyboard.press("Enter")
     wait("shipyard_hall")
-    step(136, 355, "blueprint")
-    explore("blueprint")
-    step(77, 252, "shipyard_hall")
-    step(290, 301, "quay")
-    step(493, 355, "seaworld")
+    for i in range(1 + seed % 2):
+        act("open_designs", "blueprint")
+        if i == 0:
+            explore("blueprint")
+        act("exit_designs", "shipyard_hall")
+    act("go_quay", "quay")
+    act("launch_boat", "seaworld")
     page.wait_for_function("!!game.state.getCurrentState().driveBoat?.enabled")
 
     def point():
@@ -206,6 +222,7 @@ def exercise(page, world, click):
     move = math.dist(b, c)
     if not all(math.isfinite(v) for v in (idle, move)) or move <= max(1, idle + 0.5):
         raise ValueError("motion not established")
+    motion(page, "boat", seed)
     emit(f"Boat: blueprint exit, quay, launch, movement {move:.2f} vs idle {idle:.2f}.")
 
 

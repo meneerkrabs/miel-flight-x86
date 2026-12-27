@@ -1,6 +1,11 @@
 name: Weekly paired gameplay checks
 on:
   workflow_dispatch:
+    inputs:
+      seed:
+        description: Optional unsigned integer for reproducing an action path
+        type: string
+        required: false
   schedule:
     - cron: '35 5 * * 1'
 permissions:
@@ -12,9 +17,13 @@ jobs:
   native-flight:
     if: github.repository == 'meneerkrabs/miel-flight-x86' && github.ref == 'refs/heads/master'
     uses: ./.github/workflows/native-flight-windows-readiness.yml
+    with:
+      semantic_seed: ${{ inputs.seed || format('{0}', github.run_number) }}
     secrets:
       ISO_GPG_PASSPHRASE: ${{ secrets.ISO_GPG_PASSPHRASE }}
   web-contract:
+    env:
+      SEMANTIC_SEED: ${{ inputs.seed || format('{0}', github.run_number) }}
     outputs:
       metrics: ${{ steps.web.outputs.metrics }}
     strategy:
@@ -34,6 +43,9 @@ jobs:
       - name: Reject changed or ambiguous contracts
         run: python3 -B -m unittest discover -s ci
       - run: python3 -m venv "$RUNNER_TEMP/web" && "$RUNNER_TEMP/web/bin/pip" install --disable-pip-version-check playwright==1.66.1 pillow==11.3.0
+      - name: Compile paired semantic input for the web adapter
+        if: matrix.profile == 'regression'
+        run: python3 -B ci/semantic_paths.py web
       - name: Compare live beta to static original reference
         id: web
         env:
@@ -55,6 +67,7 @@ jobs:
           persist-credentials: false
       - name: Compare completed jobs at this exact revision and attempt
         env:
+          SEMANTIC_SEED: ${{ inputs.seed || format('{0}', github.run_number) }}
           NATIVE_METRICS: ${{ needs.native-flight.outputs.metrics }}
           WEB_METRICS: ${{ needs.web-contract.outputs.metrics }}
         run: python3 -B ci/matrix_checks.py diff
