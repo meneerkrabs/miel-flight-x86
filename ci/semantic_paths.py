@@ -217,6 +217,16 @@ def motion(page, world, seed):
         try:
             after = observe(page, world)
         except ValueError:
+            from sweep_reduce import STATUS
+
+            status = page.evaluate(STATUS, world)[0]
+            if status == "crashed" or status == "paused" or status.startswith("left_"):
+                print(
+                    f"Sweep {world} ended early at step {index}: {status}; "
+                    f"{len(seen)} windows played, ordinary end state",
+                    flush=True,
+                )
+                return
             print(
                 "Interrupted",
                 world,
