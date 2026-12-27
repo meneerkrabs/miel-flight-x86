@@ -246,7 +246,7 @@ def compare_section(native: dict | None, features: dict) -> tuple[list[str], lis
     return lines, blockers
 
 
-def replay_section(native: dict | None, jobs: dict[str, dict], native_info: dict | None, web_info: dict | None,
+def replay_section(native: dict | None, web: dict | None, native_info: dict | None, web_info: dict | None,
                    deviations: list) -> tuple[list[str], list[str], list]:
     """Shared recordings: the same ordinary input in both builds, judged step by step.
 
@@ -255,7 +255,7 @@ def replay_section(native: dict | None, jobs: dict[str, dict], native_info: dict
     """
     lines, blockers, parts = [], [], []
     executed = list((native or {}).get("observation", {}).get("recordings") or [])
-    for name, phase in (jobs.get("best") or {}).get("recordings", {}):
+    for name, phase in (web or {}).get("recordings", {}):
         if name not in executed:
             executed.append(name)
     lines.append("## Gedeelde replay (zelfde invoer in beide builds)")
@@ -274,8 +274,7 @@ def replay_section(native: dict | None, jobs: dict[str, dict], native_info: dict
             blockers.append("Opname %s is uitgevoerd maar het bestand ontbreekt in deze checkout." % name)
             continue
         recording = load_recording(path)
-        web = jobs.get("best") or {}
-        web_doc = web_observation(web, recording, "steps", web_run)
+        web_doc = web_observation(web or {}, recording, "steps", web_run)
         native_doc = native_observation(native, recording, "steps", native_run) if native else None
         assessment = assess(recording, native_doc, web_doc, aligned_step_verdict, deviations)
         parts.append(assessment)
@@ -297,6 +296,11 @@ def replay_section(native: dict | None, jobs: dict[str, dict], native_info: dict
                 check["web"]["receipt"] or "-", check["native"]["delta"] if check["native"]["delta"] is not None else "-", check["status"], check["detail"]))
             if check["deviation"]:
                 lines.append("| ↳ bewuste afwijking `%s` | %s | sinds %s | | | |" % (check["deviation"]["id"], check["deviation"]["reason"], check["deviation"]["since"]))
+        aligned = ["`%s` (%s: %s)" % (step["id"], build, ", ".join(_input_text(f["input"]) for f in fixes))
+                   for step in recording["steps"] for build, fixes in (step.get("align") or {}).items()]
+        if aligned:
+            lines.append("")
+            lines.append("- Uitlijnklikken na een bekend verschil (niet beoordeeld; na zo'n klik is de beginstand niet via gelijke invoer bereikt): %s." % "; ".join(aligned))
         if assessment["stale_deviations"]:
             lines.append("")
             lines.append("- Geregistreerde afwijkingen die niet meer waargenomen worden: %s" % ", ".join("`%s`" % s["id"] for s in assessment["stale_deviations"]))
@@ -340,8 +344,6 @@ def build(native_id: int | None, web_id: int | None) -> tuple[str, dict]:
     jobs = {name: parse_web(text) for name, text in split_jobs(log(web_id)).items() if name.startswith("web-contract")} if web_id else {}
     # The airborne job visits every hangar view, so its recordings are the web observation.
     best = max(jobs, key=lambda name: (":airborne)" in name, len(jobs[name]["recordings"])), default=None)
-    if best is not None:
-        jobs["best"] = jobs[best]
     deviations_path = REPLAY_DIR / "deviations.json"
     deviations = load_deviations(deviations_path) if deviations_path.is_file() else []
     now = dt.datetime.now(dt.timezone.utc).astimezone()
@@ -354,7 +356,7 @@ def build(native_id: int | None, web_id: int | None) -> tuple[str, dict]:
     native_lines, native_blockers = native_section(native, native_info)
     web_lines, web_blockers, features, hotspots = web_section(jobs, web_info)
     compare_lines, compare_blockers = compare_section(native, features)
-    replay_lines, replay_blockers, assessments = replay_section(native, jobs, native_info, web_info, deviations)
+    replay_lines, replay_blockers, assessments = replay_section(native, jobs.get(best), native_info, web_info, deviations)
     blockers = _unique(native_blockers + web_blockers + compare_blockers + replay_blockers)
     out += native_lines + [""] + web_lines + [""] + compare_lines + [""] + replay_lines
     out += ["## Blokkades", ""] + ["- " + b for b in blockers]
@@ -370,7 +372,7 @@ def build(native_id: int | None, web_id: int | None) -> tuple[str, dict]:
     data = {
         "generated": now.isoformat(),
         "native": {"run": native_info, "result": native},
-        "web": {"run": web_info, "jobs": {name: job for name, job in jobs.items() if name != "best"}},
+        "web": {"run": web_info, "jobs": {name: job for name, job in jobs.items()}},
         "replay": replay,
         "blockers": blockers,
     }
@@ -409,8 +411,8 @@ def main() -> None:
     (args.out / "latest.replay.json").write_text(replay_text, encoding="utf-8")
     if args.share:
         args.share.mkdir(parents=True, exist_ok=True, mode=0o700)
-        (args.share / "latest.replay.json").write_text(replay_text, encoding="utf-8")
-        (args.share / "latest.md").write_text(text, encoding="utf-8")
+        (args.share / "flight-latest.replay.json").write_text(replay_text, encoding="utf-8")
+        (args.share / "flight-latest.md").write_text(text, encoding="utf-8")
         for name in ("REPLAY_SCHEMA.md",) + tuple(p.name for p in sorted(REPLAY_DIR.glob("*.json"))):
             source = REPLAY_DIR / name
             if source.is_file():

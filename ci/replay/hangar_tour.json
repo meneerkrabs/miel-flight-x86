@@ -1,7 +1,7 @@
 {
   "format": "miel-parity-replay/1",
   "name": "hangar_tour",
-  "description": "Hangar round trip with the pointer positions both builds share (640x480 client space). The web build starts inside after the name is chosen, the original outside; the web setup first visits the shelf, returns inside and steps outside so both builds start the shared steps in the outside view. Every shared step is one ordinary left click; the build reports the view it was in before and after. The native probe parks the pointer at (320,470) between steps; that is probe mechanics, not part of the recording. Step ids are a contract: ci/matrix_checks.py matches shelf_xy, inside_from_shelf, outside_xy and door_400_240 by name.",
+  "description": "Hangar round trip with the pointer positions both builds share (640x480 client space). The web build starts inside after the name is chosen, the original outside; the web setup visits the shelf, returns inside and steps outside so both start the shared steps in the outside view. Every shared step is one ordinary left click. A step may carry 'align': extra clicks ONE build performs after the step so both builds are in the same view again after a known difference; they are never judged and the report lists them. Step ids are a contract: ci/matrix_checks.py matches shelf_xy, inside_from_shelf, outside_xy and door_400_240 by name. The native probe parks the pointer at (320,470) between steps; that is probe mechanics, not part of the recording.",
   "canvas": {"width": 640, "height": 480, "grid": [32, 24]},
   "setup": {
     "web": {
@@ -21,17 +21,18 @@
     }
   },
   "steps": [
-    {"id": "door_400_240", "input": {"type": "click", "x": 400, "y": 240}, "settle_ms": 2500, "note": "original: outside to inside; web: no reaction from outside"},
-    {"id": "shelf_xy", "input": {"type": "click", "x": 197, "y": 216}, "settle_ms": 2500, "note": "web shelf position from inside"},
-    {"id": "inside_from_shelf", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500, "note": "web: shelf back to inside"},
-    {"id": "outside_xy", "input": {"type": "click", "x": 103, "y": 201}, "settle_ms": 2500, "note": "web: inside to outside"},
-    {"id": "door_454_168", "input": {"type": "click", "x": 454, "y": 168}, "settle_ms": 2500, "note": "web: outside to inside; original: no reaction"},
-    {"id": "door_again", "input": {"type": "click", "x": 400, "y": 240}, "settle_ms": 2500},
+    {"id": "door_400_240", "input": {"type": "click", "x": 400, "y": 240}, "settle_ms": 2500, "align": {"web": [{"input": {"type": "click", "x": 454, "y": 168}, "settle_ms": 2500}]}},
+    {"id": "shelf_xy", "input": {"type": "click", "x": 197, "y": 216}, "settle_ms": 2500},
+    {"id": "inside_from_shelf", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
+    {"id": "outside_xy", "input": {"type": "click", "x": 103, "y": 201}, "settle_ms": 2500},
+    {"id": "door_454_168", "input": {"type": "click", "x": 454, "y": 168}, "settle_ms": 2500, "align": {"native": [{"input": {"type": "click", "x": 400, "y": 240}, "settle_ms": 2500}]}},
     {"id": "shelf_160_216", "input": {"type": "click", "x": 160, "y": 216}, "settle_ms": 2500},
     {"id": "inside_after_160", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
+    {"id": "door_again", "input": {"type": "click", "x": 400, "y": 240}, "settle_ms": 2500, "align": {"web": [{"input": {"type": "click", "x": 454, "y": 168}, "settle_ms": 2500}]}},
     {"id": "shelf_197_180", "input": {"type": "click", "x": 197, "y": 180}, "settle_ms": 2500},
     {"id": "inside_after_180", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
     {"id": "shelf_230_216", "input": {"type": "click", "x": 230, "y": 216}, "settle_ms": 2500},
+    {"id": "inside_after_230", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
     {"id": "shelf_197_260", "input": {"type": "click", "x": 197, "y": 260}, "settle_ms": 2500}
   ],
   "teardown": {

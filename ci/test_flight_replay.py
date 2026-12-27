@@ -77,7 +77,7 @@ class TestRecording(unittest.TestCase):
 
     def test_steps_of_each_phase(self):
         doc = tour()
-        self.assertEqual(len(steps_of(doc)), 12)
+        self.assertEqual(len(steps_of(doc)), 13)
         self.assertEqual([s["id"] for s in steps_of(doc, "setup", "web")], ["web_shelf_197_216", "web_inside_53_273", "web_outside_103_201"])
         self.assertEqual(steps_of(doc, "setup", "native")[1]["input"], {"type": "key", "key": "Enter"})
         self.assertEqual([s["when_view"] for s in steps_of(doc, "teardown", "web")], ["shelf", "outside"])
@@ -121,12 +121,19 @@ class TestRecording(unittest.TestCase):
 
     def test_step_ids_keep_the_names_the_paired_check_matches(self):
         ids = [s["id"] for s in steps_of(tour())]
-        self.assertEqual(ids[:6], ["door_400_240", "shelf_xy", "inside_from_shelf", "outside_xy", "door_454_168", "door_again"])
+        self.assertEqual(ids[:6], ["door_400_240", "shelf_xy", "inside_from_shelf", "outside_xy", "door_454_168", "shelf_160_216"])
 
     def test_when_view_is_not_allowed_in_shared_steps(self):
         bad = tour()
         bad["steps"][0]["when_view"] = "outside"
         self.assertTrue(any("when_view" in e for e in validate_recording(bad)))
+
+    def test_align_is_per_build_clicks_only(self):
+        self.assertEqual(steps_of(tour())[0]["align"]["web"][0]["input"], {"type": "click", "x": 454, "y": 168})
+        for bad_value in ({"console": []}, {"web": []}, {"web": [{"input": {"type": "key", "key": "w"}, "settle_ms": 1}]}, {"web": [{"input": {"type": "click", "x": 1, "y": 1}}]}):
+            bad = tour()
+            bad["steps"][0]["align"] = bad_value
+            self.assertTrue(any("align" in e for e in validate_recording(bad)), bad_value)
 
     def test_digest_is_canonical_and_stable(self):
         doc = tour()
@@ -180,7 +187,7 @@ class TestAssess(unittest.TestCase):
         self.assertTrue(all(s == "ONBESLIST" for s in statuses[2:]))
         self.assertTrue(any("niet uitgevoerd in web en native" in b for b in result["blockers"]))
         self.assertEqual(result["native"]["run"]["id"], 7)
-        self.assertEqual(summary(result), {"OVEREEN": 0, "AFWIJKING": 2, "ONBESLIST": 10, "BEWUSTE_AFWIJKING": 0})
+        self.assertEqual(summary(result), {"OVEREEN": 0, "AFWIJKING": 2, "ONBESLIST": 11, "BEWUSTE_AFWIJKING": 0})
         self.assertEqual(validate_assessment(result), [])
 
     def test_registered_deviation_becomes_deliberate(self):

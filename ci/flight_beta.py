@@ -352,6 +352,13 @@ def replay(page, doc, phase):
             parts(page, "hangar_" + str(after))
         report("Replay %s %s %s" % (doc["name"], step["id"], json.dumps(row, sort_keys=True, separators=(",", ":"))))
         rows.append(row)
+        # Known difference between the builds: bring this build back to the shared view.
+        # Not judged; listed in the report as an alignment.
+        fixes = (step.get("align") or {}).get("web") or []
+        for fix in fixes:
+            perform(page, fix)
+        if fixes:
+            previous_classes = features(page, step["id"] + "_aligned") or {}
     document = replay_observation("web", doc, phase, rows)
     report("Recording " + json.dumps(document, sort_keys=True, separators=(",", ":")))
     return document

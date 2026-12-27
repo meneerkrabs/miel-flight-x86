@@ -98,6 +98,26 @@ def validate_input(step_input, errors, where):
             errors.append("%s: drag.steps moet een geheel getal in [1, 120] zijn" % where)
 
 
+def _align(value, phase, errors, where):
+    """Per-build clicks that restore the shared view after a shared step."""
+    if phase != "steps" or not isinstance(value, dict) or not value or set(value) - set(BUILDS):
+        errors.append("%s: align mag alleen in steps, per build native/web" % where)
+        return
+    for build, fixes in value.items():
+        if not isinstance(fixes, list) or not fixes:
+            errors.append("%s: align.%s moet een lijst klikken zijn" % (where, build))
+            continue
+        for index, fix in enumerate(fixes):
+            spot = "%s.align.%s[%d]" % (where, build, index)
+            data = fix.get("input") if isinstance(fix, dict) else None
+            if not isinstance(data, dict) or data.get("type") != "click":
+                errors.append("%s: alleen een klik" % spot)
+                continue
+            validate_input(data, errors, spot)
+            if not _in(fix.get("settle_ms"), 0, MAX_SETTLE_MS):
+                errors.append("%s: settle_ms ontbreekt" % spot)
+
+
 def validate_recording(doc):
     """All structural problems of a recording; an empty list means valid."""
     errors = []
@@ -151,6 +171,8 @@ def validate_recording(doc):
                     errors.append("%s: expect_view moet een viewnaam zijn" % spot)
                 if "when_view" in step and (phase == "steps" or not (isinstance(step["when_view"], str) and ID.match(step["when_view"]))):
                     errors.append("%s: when_view mag alleen in setup/teardown en moet een viewnaam zijn" % spot)
+                if "align" in step:
+                    _align(step["align"], phase, errors, spot)
                 if "label" in step and not (isinstance(step["label"], str) and ID.match(step["label"])):
                     errors.append("%s: label moet %%[A-Za-z0-9_] zijn" % spot)
     if "steps" not in doc:

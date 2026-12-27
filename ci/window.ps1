@@ -248,6 +248,17 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
         [void]$pointerProbes.Add(@{x=$px;y=$py;label=$label;delivery='relative';type=[string]$i.type;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction);ambient=($reaction-38)})
         [void][GameScreen]::RelMove($GameProcess.Id,320,470)
         Wait 0.8
+        # Alignment clicks bring this build back to the shared view after a known
+        # difference; snapshotted so the next step starts from it, never judged.
+        if ($null -ne $step.align -and $null -ne $step.align.native) {
+          foreach ($fix in @($step.align.native)) {
+            [void][GameScreen]::Click($GameProcess.Id,[int]$fix.input.x,[int]$fix.input.y)
+            Wait (([double]$fix.settle_ms)/1000)
+          }
+          [void][GameScreen]::RelMove($GameProcess.Id,320,470)
+          Wait 0.8
+          Snap ([string]$step.id+'_aligned')
+        }
         $reaction=(Ambient)+38
       }
     }

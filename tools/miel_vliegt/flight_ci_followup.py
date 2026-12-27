@@ -20,6 +20,8 @@ sys.path.insert(0, str(ROOT / "ci"))
 from flight_ci_report import DEFAULT_OUT, NATIVE_WORKFLOW, REPO, WEB_WORKFLOW, gh, latest  # noqa: E402
 
 BRANCH = "ci/native-evidence"
+# The other QA track's paired workflow calls the native probe too.
+PAIRED_WORKFLOW = "parity-diff.yml"
 
 
 def head_sha() -> str:
@@ -35,6 +37,13 @@ def native_runs() -> list:
     )
 
 
+def paired_active() -> list:
+    runs = json.loads(
+        gh("run", "list", "--repo", REPO, "--workflow", PAIRED_WORKFLOW, "--limit", "5", "--json", "databaseId,status")
+    )
+    return [r for r in runs if r["status"] in ("queued", "in_progress")]
+
+
 def dispatch_once() -> str:
     head = head_sha()
     runs = native_runs()
@@ -42,6 +51,9 @@ def dispatch_once() -> str:
     if active:
         return "Native: run %s is al bezig (%s); geen nieuwe run gestart." % (
             active[0]["databaseId"], active[0]["status"])
+    paired = paired_active()
+    if paired:
+        return "Native: gepaarde run %s is al bezig en bevat de native probe; geen nieuwe run gestart." % paired[0]["databaseId"]
     mine = [r for r in runs if r["headSha"] == head]
     if mine:
         newest = mine[0]

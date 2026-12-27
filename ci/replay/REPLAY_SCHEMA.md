@@ -28,7 +28,9 @@ Alleen gewone spelersinvoer, in 640x480-clientcoördinaten:
 | `drag` | `from`, `to`, optioneel `steps` |
 
 Stapvelden: `id` (uniek, en een contract: de beoordeling koppelt op naam), `settle_ms`,
-`expect_view`, `label`, `layout`, `parts`, en `when_view` (alleen in setup/teardown).
+`expect_view`, `label`, `layout`, `parts`, `when_view` (alleen in setup/teardown) en `align`
+(alleen in `steps`: extra klikken die één build na de stap doet om na een bekend verschil weer in
+dezelfde view te staan; niet beoordeeld, wel vermeld in het rapport).
 
 `steps` voeren beide builds uit. `setup` en `teardown` zijn per build. De native setup wordt nu
 door de login-diagnostiek in `ci/window.ps1` uitgevoerd, niet uit het bestand gelezen.
