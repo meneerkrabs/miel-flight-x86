@@ -4,7 +4,12 @@ import hashlib, json, os, re, sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from flight_replay import RECEIPTS, observation as replay_observation, steps_of, validate_recording
+
 ROOT = Path(__file__).resolve().parents[1] / "content/miel_vliegt"
+REPLAY_DIR = Path(__file__).resolve().parent / "replay"
+# Recordings that follow the hangar tour when their file exists (added one PR later).
+FOLLOWUPS = ("montage",)
 URL = "https://mielmonteur.nl/"
 KEYS = ("world", "controls", "simulation")
 # Coarse colour classes over a 32x24 grid of the 640x480 canvas. The native
@@ -60,6 +65,24 @@ SPRITES = (
 )
 # Fixed ordinary keyboard holds, sampled every 250 ms; nothing is written to game state.
 SCRIPT = (("Shift", 3.0), ("ArrowDown", 1.5), ("ArrowUp", 1.5), ("ArrowLeft", 0.9), (None, 2.0))
+# Read-only part geometry of the current barn view: the projected bounds of every
+# placement in 640x480 screen space and the part id the pick logic returns at its
+# centre. Only integers leave the page; textures, names and pixels stay in the browser.
+PARTS = (
+    "()=>{const s=game.state.getCurrentState(),v=s.flightBarnView,r=v&&v.runtime,g=v&&v.groupId;"
+    "if(!r||typeof r.interactionBounds!=='function'||g===null||g===undefined)return null;"
+    "const h=s.flightSession.hangarPresentationSnapshot();let b=[];"
+    "try{b=r.interactionBounds(g,h)||[]}catch(e){return {error:'bounds'}}"
+    "const out=[];for(const q of b.slice(0,24)){const cx=Math.round((q.left+q.right)/2),cy=Math.round((q.top+q.bottom)/2);let p=null;"
+    "try{const k=r.pick(g,cx,cy,h);p=k&&k.status==='PICKED'&&typeof k.partId==='number'?k.partId:null}catch(e){}"
+    "out.push({x:Math.round(q.left),y:Math.round(q.top),w:Math.round(q.right-q.left),h:Math.round(q.bottom-q.top),cx,cy,part:p})}"
+    "return out}"
+)
+VIEW = "()=>{const s=game.state.getCurrentState();return s&&typeof s.currentView==='string'?s.currentView:null}"
+RECEIPT = (
+    "()=>{const s=game.state.getCurrentState(),r=s&&s.lastBarnDragReceipt;"
+    "return r&&typeof r.status==='string'?r.status:null}"
+)
 
 
 def classify(r, g, b):
@@ -219,14 +242,126 @@ def sprites(page, label):
         report("Sprites " + label + " unavailable (" + type(error).__name__ + ")")
 
 
-def hotspot(page, label, x, y):
-    """Click a candidate hotspot with ordinary input and publish which view it opens."""
-    before = page.evaluate("game.state.getCurrentState().currentView")
-    click(page, x, y)
-    page.wait_for_timeout(600)
-    after = page.evaluate("game.state.getCurrentState().currentView")
-    report("Hotspot %s (%d,%d): %s -> %s" % (label, x, y, before, after))
-    return after
+def parts(page, label):
+    """Publish the read-only part geometry of the current barn view (integers only)."""
+    try:
+        report("Parts " + label + " " + json.dumps(page.evaluate(PARTS), sort_keys=True))
+    except Exception as error:  # exploratory only; never fails the comparison
+        report("Parts " + label + " unavailable (" + type(error).__name__ + ")")
+
+
+def view(page):
+    try:
+        return page.evaluate(VIEW)
+    except Exception:
+        return None
+
+
+def receipt(page):
+    """The last drag receipt the web build recorded; only its state name is published."""
+    try:
+        value = page.evaluate(RECEIPT)
+    except Exception:
+        return None
+    return value if value in RECEIPTS else ("OTHER" if value else None)
+
+
+def recording(name):
+    """Load and validate a shared recording (ci/replay/<name>.json)."""
+    doc = json.loads((REPLAY_DIR / (name + ".json")).read_text(encoding="utf-8"))
+    errors = validate_recording(doc)
+    if errors:
+        raise ValueError("replay %s: %s" % (name, "; ".join(errors[:3])))
+    return doc
+
+
+def perform(page, step):
+    """One ordinary input step in the 640x480 client space, then the settle time."""
+    data = step.get("input") or {"type": "wait", "ms": step.get("settle_ms", 1200)}
+    kind = data["type"]
+    box = page.locator("canvas").first.bounding_box()
+
+    def at(x, y):
+        return (box["x"] + box["width"] * x / 640, box["y"] + box["height"] * y / 480)
+
+    if kind == "wait":
+        page.wait_for_timeout(data["ms"])
+    elif kind == "key":
+        page.keyboard.down(data["key"])
+        if data.get("hold_ms"):
+            page.wait_for_timeout(data["hold_ms"])
+        page.keyboard.up(data["key"])
+    elif kind == "type":
+        page.keyboard.type(data["text"], delay=150)
+    elif kind == "click":
+        page.mouse.click(*at(data["x"], data["y"]), delay=180)
+    elif kind == "move":
+        page.mouse.move(*at(data["x"], data["y"]), steps=8)
+    elif kind == "drag":
+        fx, fy = at(*data["from"])
+        tx, ty = at(*data["to"])
+        page.mouse.move(fx, fy, steps=8)
+        page.wait_for_timeout(300)
+        page.mouse.down()
+        page.wait_for_timeout(200)
+        page.mouse.move(tx, ty, steps=data.get("steps", 12))
+        page.wait_for_timeout(200)
+        page.mouse.up()
+    if step.get("settle_ms", 1200):
+        page.wait_for_timeout(step.get("settle_ms", 1200))
+
+
+def replay(page, doc, phase):
+    """Execute one phase of a recording with ordinary input and publish every step.
+
+    Clicks and drags publish the colour classes of the screen after the step
+    (and of the screen before the first step), so the report can align this
+    build with the native one step by step without looking at pixels.
+    """
+    rows, previous_classes = [], None
+    for step in steps_of(doc, phase, "web"):
+        kind = (step.get("input") or {}).get("type", "wait")
+        label = step.get("label", step["id"])
+        before = view(page)
+        if step.get("when_view") and before != step["when_view"]:
+            continue
+        row = {"id": step["id"], "input": step.get("input") or {"type": "wait", "ms": step.get("settle_ms", 1200)}, "before": {"view": before}}
+        if kind in ("click", "drag") and previous_classes is None:
+            row["before"]["classes"] = features(page, label + "_before")
+        elif kind in ("click", "drag"):
+            row["before"]["classes"] = previous_classes
+        perform(page, step)
+        expected = step.get("expect_view")
+        if expected:
+            try:
+                page.wait_for_function("v=>game.state.getCurrentState().currentView===v", arg=expected, timeout=7000)
+            except Exception:
+                report("Hangar UI: expected %s, stayed %s" % (expected, view(page)))
+        after = view(page)
+        row["after"] = {"view": after}
+        if kind == "drag":
+            row["receipt"] = receipt(page)
+        if kind in ("click", "drag"):
+            previous_classes = features(page, label) or {}
+            row["after"]["classes"] = previous_classes
+            if phase == "steps" and kind == "click":
+                report("Hotspot %s (%d,%d): %s -> %s" % (step["id"], row["input"]["x"], row["input"]["y"], before, after))
+        if step.get("layout"):
+            layout(page, "hangar_" + str(after))
+        if step.get("parts"):
+            parts(page, "hangar_" + str(after))
+        report("Replay %s %s %s" % (doc["name"], step["id"], json.dumps(row, sort_keys=True, separators=(",", ":"))))
+        rows.append(row)
+        # Known difference between the builds: bring this build back to the shared view.
+        # Not judged; listed in the report as an alignment.
+        fixes = (step.get("align") or {}).get("web") or []
+        for fix in fixes:
+            perform(page, fix)
+        if fixes:
+            previous_classes = features(page, step["id"] + "_aligned") or {}
+    document = replay_observation("web", doc, phase, rows)
+    report("Recording " + json.dumps(document, sort_keys=True, separators=(",", ":")))
+    return document
 
 
 def hangar(page):
@@ -237,51 +372,20 @@ def hangar(page):
     page.wait_for_timeout(2000)
     features(page, "hangar_inside_entry")
     layout(page, "hangar_inside")
-    sprites(page, "hangar_inside")
-    for x, y, view in [
-        (197, 216, "shelf"),
-        (53, 273, "inside"),
-        (103, 201, "outside"),
-        (454, 168, "inside"),
-    ]:
-        click(page, x, y)
-        try:
-            page.wait_for_function(
-                "view=>game.state.getCurrentState().currentView===view",
-                arg=view,
-                timeout=7000,
-            )
-        except Exception:
-            actual = page.evaluate("game.state.getCurrentState().currentView")
-            report("Hangar UI: expected %s, stayed %s" % (view, actual))
-            return
-        report("Hangar UI: " + view)
-        features(page, "hangar_%s_%d_%d" % (view, x, y))
-        if view == "shelf":
-            layout(page, "hangar_shelf")
-            sprites(page, "hangar_shelf")
-    # Hotspot geometry shared with the native probe: the door from outside at the
-    # native position, and the shelf region around the web position. Exploratory:
-    # a failure here is reported, never fatal.
-    try:
-        view = page.evaluate("game.state.getCurrentState().currentView")
-        if view == "inside":
-            view = hotspot(page, "door", 103, 201)
-        if view == "outside":
-            view = hotspot(page, "door", 400, 240)
-            if view != "inside":
-                click(page, 454, 168)
-                page.wait_for_function("game.state.getCurrentState().currentView==='inside'", timeout=7000)
-                view = "inside"
-        if view == "inside":
-            for x, y in [(160, 216), (230, 216), (197, 180), (197, 260)]:
-                view = hotspot(page, "shelf", x, y)
-                if view == "shelf":
-                    click(page, 53, 273)
-                    page.wait_for_function("game.state.getCurrentState().currentView==='inside'", timeout=7000)
-                    view = "inside"
-    except Exception as error:
-        report("Hotspot probes stopped at view %s (%s)" % (view, type(error).__name__))
+    parts(page, "hangar_inside")
+    tour = recording("hangar_tour")
+    replay(page, tour, "setup")
+    replay(page, tour, "steps")
+    # Follow-up recordings (e.g. montage) run only when the file exists; they start
+    # from the inside view the tour teardown restores.
+    for name in FOLLOWUPS:
+        if not (REPLAY_DIR / (name + ".json")).is_file():
+            continue
+        replay(page, tour, "teardown")
+        extra = recording(name)
+        replay(page, extra, "setup")
+        replay(page, extra, "steps")
+    replay(page, tour, "teardown")
 
 
 def telemetry(page):
@@ -317,7 +421,8 @@ def telemetry(page):
 def flight(page):
     import math
 
-    click(page, 103, 201)
+    if view(page) == "inside":
+        click(page, 103, 201)
     page.wait_for_function("game.state.getCurrentState().currentView==='outside'")
     features(page, "hangar_outside_before_airfield")
     click(page, 589, 323)

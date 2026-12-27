@@ -1,0 +1,47 @@
+{
+  "format": "miel-parity-replay/1",
+  "name": "hangar_tour",
+  "description": "Hangar round trip with the pointer positions both builds share (640x480 client space). The web build starts inside after the name is chosen, the original outside; the web setup visits the shelf, returns inside and steps outside so both start the shared steps in the outside view. Every shared step is one ordinary left click. A step may carry 'align': extra clicks ONE build performs after the step so both builds are in the same view again after a known difference; they are never judged and the report lists them. Step ids are a contract: ci/matrix_checks.py matches shelf_xy, inside_from_shelf, outside_xy and door_400_240 by name. The native probe parks the pointer at (320,470) between steps; that is probe mechanics, not part of the recording.",
+  "canvas": {"width": 640, "height": 480, "grid": [32, 24]},
+  "setup": {
+    "web": {
+      "description": "From the hangar inside view: shelf via (197,216), back inside via (53,273), outside via (103,201). Publishes the colour classes, layout and part geometry the native snapshots are matched against.",
+      "steps": [
+        {"id": "web_shelf_197_216", "label": "hangar_shelf_197_216", "input": {"type": "click", "x": 197, "y": 216}, "expect_view": "shelf", "settle_ms": 1500, "layout": true, "parts": true},
+        {"id": "web_inside_53_273", "label": "hangar_inside_53_273", "input": {"type": "click", "x": 53, "y": 273}, "expect_view": "inside", "settle_ms": 1500},
+        {"id": "web_outside_103_201", "label": "hangar_outside_103_201", "input": {"type": "click", "x": 103, "y": 201}, "expect_view": "outside", "settle_ms": 1500}
+      ]
+    },
+    "native": {
+      "description": "Executed by the login diagnostics of ci/window.ps1: type QA, Enter, settle 22 s (timeline t1..t22). The original then shows the outside view.",
+      "steps": [
+        {"id": "native_login_type", "input": {"type": "type", "text": "QA"}, "settle_ms": 0},
+        {"id": "native_login_enter", "input": {"type": "key", "key": "Enter"}, "settle_ms": 22000}
+      ]
+    }
+  },
+  "steps": [
+    {"id": "door_400_240", "input": {"type": "click", "x": 400, "y": 240}, "settle_ms": 2500, "align": {"web": [{"input": {"type": "click", "x": 454, "y": 168}, "settle_ms": 2500}]}},
+    {"id": "shelf_xy", "input": {"type": "click", "x": 197, "y": 216}, "settle_ms": 2500},
+    {"id": "inside_from_shelf", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
+    {"id": "outside_xy", "input": {"type": "click", "x": 103, "y": 201}, "settle_ms": 2500},
+    {"id": "door_454_168", "input": {"type": "click", "x": 454, "y": 168}, "settle_ms": 2500, "align": {"native": [{"input": {"type": "click", "x": 400, "y": 240}, "settle_ms": 2500}]}},
+    {"id": "shelf_160_216", "input": {"type": "click", "x": 160, "y": 216}, "settle_ms": 2500},
+    {"id": "inside_after_160", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
+    {"id": "door_again", "input": {"type": "click", "x": 400, "y": 240}, "settle_ms": 2500, "align": {"web": [{"input": {"type": "click", "x": 454, "y": 168}, "settle_ms": 2500}]}},
+    {"id": "shelf_197_180", "input": {"type": "click", "x": 197, "y": 180}, "settle_ms": 2500},
+    {"id": "inside_after_180", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
+    {"id": "shelf_230_216", "input": {"type": "click", "x": 230, "y": 216}, "settle_ms": 2500},
+    {"id": "inside_after_230", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
+    {"id": "shelf_197_260", "input": {"type": "click", "x": 197, "y": 260}, "settle_ms": 2500}
+  ],
+  "teardown": {
+    "web": {
+      "description": "Return to the inside view whatever the shared steps ended in: (53,273) leaves a shelf, the web door from outside is at (454,168).",
+      "steps": [
+        {"id": "web_leave_shelf", "label": "hangar_inside_after_tour", "when_view": "shelf", "input": {"type": "click", "x": 53, "y": 273}, "expect_view": "inside", "settle_ms": 1500},
+        {"id": "web_inside_454_168", "label": "hangar_inside_454_168", "when_view": "outside", "input": {"type": "click", "x": 454, "y": 168}, "expect_view": "inside", "settle_ms": 1500}
+      ]
+    }
+  }
+}
