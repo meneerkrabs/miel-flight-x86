@@ -1,6 +1,19 @@
 name: Web replay and seeded gameplay probes
 on:
   workflow_dispatch:
+    inputs:
+      depth:
+        description: Window length of the long sweeps (4, 5 or 6)
+        type: string
+        default: '4'
+      seed:
+        description: Route seed; keep it equal to resume from a checkpoint
+        type: string
+        default: '1'
+      offset:
+        description: Checkpoint to resume from (empty rotates by run number)
+        type: string
+        required: false
   schedule:
     - cron: '18 4 * * 0,2-6'
 permissions:
@@ -30,3 +43,31 @@ jobs:
           MIEL_FLIGHT_FIXTURE: ${{ matrix.world == 'boat' && secrets.MIEL_BOAT_FIXTURE || '' }}
           MIEL_BETA_PASSWORD: ${{ secrets.MIEL_BETA_PASSWORD }}
         run: timeout -k 5 300 "$RUNNER_TEMP/browser/bin/python" -Bu ci/flight_beta.py
+
+  long-sweeps:
+    if: github.repository == 'meneerkrabs/miel-flight-x86' && github.ref == 'refs/heads/master'
+    environment: miel-beta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        world: [boat, airborne]
+        start: [rest, turned, pushed]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python3 -m venv "$RUNNER_TEMP/browser" && "$RUNNER_TEMP/browser/bin/pip" install --disable-pip-version-check playwright==1.66.1 pillow==11.3.0
+      - name: Sweep in bounded batches and reduce any defect by replay
+        env:
+          REQUIRE_FIXTURE: ${{ matrix.world }}
+          MIEL_FLIGHT_FIXTURE: ${{ matrix.world == 'boat' && secrets.MIEL_BOAT_FIXTURE || secrets.MIEL_AIRBORNE_FIXTURE }}
+          MIEL_BETA_PASSWORD: ${{ secrets.MIEL_BETA_PASSWORD }}
+          SWEEP_DEPTH: ${{ inputs.depth || '4' }}
+          SWEEP_SEED: ${{ inputs.seed || '1' }}
+          SWEEP_OFFSET: ${{ inputs.offset }}
+          SWEEP_START: ${{ matrix.start }}
+          SWEEP_SECONDS: '420'
+        run: timeout -k 10 1300 "$RUNNER_TEMP/browser/bin/python" -Bu ci/sweep_reduce.py
