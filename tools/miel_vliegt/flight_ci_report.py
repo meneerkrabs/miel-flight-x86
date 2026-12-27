@@ -294,7 +294,7 @@ def replay_section(native: dict | None, web: dict | None, native_info: dict | No
         lines.append("- Native: %s; web: %s." % (_run_text(assessment["native"]["run"]), _run_text(assessment["web"]["run"])))
         lines.append("- Oordeel: %s." % ", ".join("%s %d" % (s, counts[s]) for s in STATUS if counts[s]))
         start = aligned_start_verdict(native, web_doc)
-        lines.append(verdict_line("startstand van de gedeelde stappen (native rustend scherm vs web vóór stap 1)", start))
+        lines.append(verdict_line("startstand van de gedeelde stappen (native scherm vóór stap 1 vs web vóór stap 1)", start))
         if start["status"] != "OVEREEN":
             blockers.append("Startstand van opname %s niet gelijk: %s" % (name, start["detail"]))
         lines.append("")

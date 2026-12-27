@@ -468,14 +468,25 @@ def region_verdict(web_row, native_row):
 
 
 def aligned_start_verdict(native, web_recording_doc, threshold=MATCH):
-    """Did both builds start the shared steps in the same view (colour classes)?"""
+    """Did both builds start the shared steps in the same view (colour classes)?
+
+    The native reference is the snapshot just before the recording's first step.
+    For a recording that starts right after login that is the settled login screen;
+    for one that follows another recording it is that recording's last snapshot.
+    """
     rows = timeline(native)
-    settled = [r for r in rows if str(r.get("label", "")).startswith("t")]
-    first_step = ((web_recording_doc or {}).get("steps") or [{}])[0].get("before") if web_recording_doc else None
-    web_classes = _classes(first_step)
-    if not settled or web_classes is None:
+    web_rows_ = (web_recording_doc or {}).get("steps") or []
+    first_id = web_rows_[0].get("id") if web_rows_ and isinstance(web_rows_[0], dict) else None
+    web_classes = _classes(web_rows_[0].get("before") if first_id else None)
+    index = next((i for i, r in enumerate(rows) if first_id and r.get("label") == first_id), None)
+    if index:
+        reference = rows[index - 1]
+    else:
+        settled = [r for r in rows if str(r.get("label", "")).startswith("t")]
+        reference = settled[-1] if settled else None
+    if reference is None or web_classes is None:
         return {"status": "ONBESLIST", "detail": "geen rustende native meting of geen web startmeting", "best": []}
-    cosine = similarity(settled[-1]["classes"], web_classes)
+    cosine = similarity(reference["classes"], web_classes)
     if cosine >= threshold:
         return {"status": "OVEREEN", "detail": "startstand gelijk: cosinus %.3f" % cosine, "best": []}
     return {"status": "AFWIJKING", "detail": "startstand verschillend: cosinus %.3f" % cosine, "best": []}

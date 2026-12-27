@@ -398,6 +398,15 @@ class TestAlignedJudge(unittest.TestCase):
         start = aligned_start_verdict(other, web)
         self.assertEqual(start["status"], "AFWIJKING")
         self.assertIn("startstand verschillend", start["detail"])
+        # A recording that follows another one starts from that recording's last snapshot,
+        # not from the settled login screen.
+        later = {"steps": [{"id": "m_open_shelf", "before": {"view": "inside", "classes": INSIDE}}]}
+        chained = copy.deepcopy(NATIVE)
+        chained["observation"]["timeline"].append({"label": "shelf_197_260_aligned", "classes": INSIDE, "delta": 764, "distinct": 676})
+        chained["observation"]["timeline"].append({"label": "m_open_shelf", "classes": SHELF, "delta": 764, "distinct": 676})
+        self.assertEqual(aligned_start_verdict(chained, later)["status"], "OVEREEN")
+        chained["observation"]["timeline"][-2]["classes"] = OUTSIDE
+        self.assertEqual(aligned_start_verdict(chained, later)["status"], "AFWIJKING")
         self.assertEqual(aligned_start_verdict(None, web)["status"], "ONBESLIST")
         self.assertEqual(aligned_start_verdict(NATIVE, None)["status"], "ONBESLIST")
         parts = [{"x": 90, "y": 180, "w": 60, "h": 40, "part": 27}, {"x": 95, "y": 185, "w": 60, "h": 40, "part": None}, {"x": 400, "y": 300, "w": 10, "h": 10, "part": 5}]
