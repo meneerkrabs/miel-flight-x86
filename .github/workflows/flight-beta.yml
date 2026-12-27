@@ -4,12 +4,10 @@ on:
   push:
     branches: [master, ci/native-evidence]
     paths: ['ci/**', '.github/workflows/flight-beta.yml', 'content/miel_vliegt/**']
-  schedule:
-    - cron: '35 5 * * 1'
 permissions:
   contents: read
 concurrency:
-  group: flight-beta-${{ github.ref }}
+  group: flight-beta-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   windows-device:

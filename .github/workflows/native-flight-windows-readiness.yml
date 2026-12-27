@@ -2,6 +2,10 @@ name: Native Flight Windows extraction readiness
 
 on:
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      ISO_GPG_PASSPHRASE:
+        required: true
 
 permissions:
   contents: read

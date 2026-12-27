@@ -1,0 +1,32 @@
+name: Web replay and seeded gameplay probes
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '18 4 * * 0,2-6'
+permissions:
+  contents: read
+concurrency:
+  group: road-and-water
+  cancel-in-progress: false
+jobs:
+  gameplay-fuzz:
+    if: github.repository == 'meneerkrabs/miel-flight-x86' && github.ref == 'refs/heads/master'
+    environment: miel-beta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        world: [car, boat]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python3 -m venv "$RUNNER_TEMP/browser" && "$RUNNER_TEMP/browser/bin/pip" install --disable-pip-version-check playwright==1.66.1 pillow==11.3.0
+      - name: Replay live UI with isolated synthetic state
+        env:
+          SEED: ${{ github.run_id }}
+          REQUIRE_FIXTURE: ${{ matrix.world }}
+          MIEL_FLIGHT_FIXTURE: ${{ matrix.world == 'boat' && secrets.MIEL_BOAT_FIXTURE || '' }}
+          MIEL_BETA_PASSWORD: ${{ secrets.MIEL_BETA_PASSWORD }}
+        run: timeout -k 5 300 "$RUNNER_TEMP/browser/bin/python" -Bu ci/flight_beta.py
