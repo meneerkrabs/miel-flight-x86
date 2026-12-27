@@ -1,7 +1,7 @@
 {
   "format": "miel-parity-replay/1",
   "name": "montage",
-  "description": "Parts in the hangar, after hangar_tour, starting inside. Three drags on the first shelf (web saves hold 189 at (289,312) and 11 at (414,312); the original's fresh profile showed nothing movable there in a 16-point scan) and one drag of the floor part at (179,390), the one spot where the original was found to move something (web: part 214).",
+  "description": "Parts in the hangar, after hangar_tour, starting inside. Three drags on the first shelf (web saves hold 189 at (289,312) and 11 at (414,312); the original's fresh profile showed nothing movable there in a 16-point scan). After leaving the shelf the inside view gets 6 s to settle, then the floor part at (179,390) is dragged with the same 8-step motion that moved something in the original's scan, and a native-only scan of the floor repeats afterwards as a control: a hit at (179,390) then means the step's drag did not land.",
   "canvas": {"width": 640, "height": 480, "grid": [32, 24]},
   "steps": [
     {"id": "m_open_shelf", "input": {"type": "click", "x": 197, "y": 216}, "settle_ms": 2500},
@@ -9,6 +9,8 @@
     {"id": "m_stack_part_b", "input": {"type": "drag", "from": [289, 312], "to": [180, 312], "steps": 16}, "settle_ms": 3500, "regions": [[289, 312], [180, 312], [120, 100]]},
     {"id": "m_pick_overlap", "input": {"type": "drag", "from": [180, 312], "to": [414, 312], "steps": 16}, "settle_ms": 3500, "regions": [[180, 312], [414, 312], [120, 100]]},
     {"id": "m_leave_shelf", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500},
-    {"id": "m_floor_part", "input": {"type": "drag", "from": [179, 390], "to": [179, 330], "steps": 16}, "settle_ms": 3500, "regions": [[179, 390], [179, 330], [520, 100]]}
+    {"id": "m_settle_inside", "input": {"type": "wait", "ms": 6000}, "settle_ms": 0},
+    {"id": "m_floor_part", "input": {"type": "drag", "from": [179, 390], "to": [179, 350], "steps": 8}, "settle_ms": 3500, "regions": [[179, 390], [179, 350], [520, 100]]},
+    {"id": "m_scan_floor", "input": {"type": "wait", "ms": 500}, "settle_ms": 0, "scan": {"x": [93, 130, 179, 254, 300, 325, 359, 377], "y": [390, 410, 430], "dy": -40}}
   ]
 }
