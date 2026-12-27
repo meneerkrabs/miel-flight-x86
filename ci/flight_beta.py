@@ -157,6 +157,9 @@ def report(line):
 def profile(raw):
     if not raw:
         return None
+    if os.getenv('REQUIRE_FIXTURE')=='boat':
+        if hashlib.sha256(raw.encode()).hexdigest()!='0ea9ca07b9569cbb5f4ea1ea828cf0a8dc5143bc0018d5718aa353b5ea768865':raise ValueError('boat fixture mismatch')
+        return {'cookies':[],'origins':[{'origin':URL.rstrip('/'),'localStorage':[{'name':'mulle_SaveData','value':raw}]}]}
     if hashlib.sha256(raw.encode()).hexdigest() != (
         "2a4ffee4d5ab334c9811190b73a8f2fdd2362c1dd1bbc4587e6d1fe853402f59"
         if os.getenv("REQUIRE_FIXTURE") == "airborne"
@@ -362,7 +365,7 @@ def run():
     ref = reference()
     stage = "browser"
     print("Stage: " + stage, flush=True)
-    if os.getenv("REQUIRE_FIXTURE") in ("regression", "airborne") and not saved:
+    if os.getenv("REQUIRE_FIXTURE") in ("regression", "airborne", "boat") and not saved:
         return 1
     try:
         with sync_playwright() as api:
@@ -472,6 +475,13 @@ def run():
             )
             page.wait_for_timeout(3200)
             features(page, "garage")
+            if os.getenv('REQUIRE_FIXTURE') in ('boat','car'):
+                from matrix_checks import exercise
+                errors=[]
+                page.on('pageerror',lambda _: errors.append(True))
+                exercise(page,os.environ['REQUIRE_FIXTURE'],click)
+                browser.close()
+                return int(bool(errors or diff))
             page.keyboard.press("w")
             page.wait_for_function("game.state.current==='worldselect'", timeout=12000)
             unlocked = page.evaluate("game.mulle.user.flightUnlocked===true")
@@ -514,7 +524,7 @@ def run():
             browser.close()
             return int(bool(diff))
     except Exception as error:
-        print(type(error).__name__ + ": " + str(error).split("\n")[0][:160], flush=True)
+        print(type(error).__name__, flush=True)
         report("FAILED at " + stage + " (" + type(error).__name__ + ")")
         return 1
     finally:
