@@ -40,6 +40,7 @@ alleen `click`, `drag`, `wait`, `type` en `key` zonder `hold_ms`.
 `regions` (bij een sleepstap): `[bron, doel, controle]`. Beide probes nemen rond elk punt 16x16
 monsters in een vak van 64x64 en publiceren alleen hoeveel er veranderden (>32 op een kanaal).
 Een vak telt als veranderd vanaf 26 van 256. Verandert het controlevak, dan is de uitslag ONBESLIST.
+Beweegt alleen het web, dan ook: native invoer op dat punt is dan niet aangetoond.
 
 `scan` (alleen uitgevoerd door de native probe, na de stap): `{"x": [..≤12], "y": [..≤12], "dy": -60}`. Vanaf elk
 rasterpunt een korte sleep; gepubliceerd worden alleen punten waar het vak eromheen veranderde.
