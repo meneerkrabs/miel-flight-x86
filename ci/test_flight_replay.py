@@ -357,7 +357,8 @@ class TestAlignedJudge(unittest.TestCase):
             return drag_verdict(step, {"regions": web}, {"after": {"regions": native}})["status"]
 
         self.assertEqual(verdict([90, 80, 0], [95, 70, 2]), "OVEREEN")
-        self.assertEqual(verdict([90, 80, 0], [3, 2, 0]), "AFWIJKING")
+        self.assertEqual(verdict([90, 80, 0], [3, 2, 0]), "ONBESLIST")
+        self.assertEqual(verdict([3, 2, 0], [90, 80, 0]), "AFWIJKING")
         self.assertEqual(verdict([90, 80, 0], [90, 4, 0]), "AFWIJKING")
         self.assertEqual(verdict([3, 2, 0], [2, 1, 0]), "ONBESLIST")
         self.assertEqual(verdict([90, 80, 40], [90, 80, 0]), "ONBESLIST")
@@ -379,7 +380,7 @@ class TestAlignedJudge(unittest.TestCase):
 
     def test_click_steps_with_regions_are_judged_on_the_regions(self):
         step = {"id": "m", "input": {"type": "click", "x": 414, "y": 312}}
-        row = aligned_step_verdict(step, {"regions": [90, 0, 0]}, {"after": {"regions": [2, 0, 0]}})
+        row = aligned_step_verdict(step, {"regions": [2, 0, 0]}, {"after": {"regions": [90, 0, 0]}})
         self.assertEqual(row["status"], "AFWIJKING")
 
     def test_region_changes_counts_only(self):

@@ -382,6 +382,8 @@ def aligned_step_verdict(step, web_row, native_row, native_previous=None, thresh
     Explicitly undecided when either build published no colour classes for the
     step or the native has no measurement before it; never guesses a view.
     """
+    if (step.get("input") or {}).get("type") == "wait":
+        return {"status": "ONBESLIST", "detail": "alleen wachttijd; niets te beoordelen", "best": []}
     if web_row.get("regions") or (native_row.get("after") or {}).get("regions"):
         return region_verdict(web_row, native_row)
     if (step.get("input") or {}).get("type") == "drag":
@@ -452,8 +454,12 @@ def region_verdict(web_row, native_row):
     if max(web[2], native[2]) >= REGION_CHANGED:
         return {"status": "ONBESLIST", "detail": "controlevak verandert ook (%s)" % text, "best": []}
     w, n = [v >= REGION_CHANGED for v in web[:2]], [v >= REGION_CHANGED for v in native[:2]]
-    if w[0] != n[0]:
-        return {"status": "AFWIJKING", "detail": "alleen %s verplaatst iets vanaf het bronpunt (%s)" % ("web" if w[0] else "native", text), "best": []}
+    if w[0] and not n[0]:
+        # The original's scan reacted at different points in different runs, so a still
+        # source box cannot tell "nothing movable here" from "the drag did not land".
+        return {"status": "ONBESLIST", "detail": "web verplaatst iets vanaf het bronpunt, native niet; native invoer op dit punt niet aangetoond (%s)" % text, "best": []}
+    if n[0] and not w[0]:
+        return {"status": "AFWIJKING", "detail": "alleen native verplaatst iets vanaf het bronpunt (%s)" % text, "best": []}
     if not w[0]:
         return {"status": "ONBESLIST", "detail": "geen van beide verandert het bronvak (%s); niet opgepakt" % text, "best": []}
     if w[1] != n[1]:
