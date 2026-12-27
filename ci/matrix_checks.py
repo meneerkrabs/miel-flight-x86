@@ -173,8 +173,9 @@ def exercise(page, world, click):
     page.keyboard.press("w")
     wait("worldselect")
     click(page, 416, 215)
-    if page.evaluate("game.state.current!=='shipyard_hall'"):
-        click(page, 410, 215)
+    page.wait_for_function("['zee_intro','shipyard_hall'].includes(game.state.current)&&game.state._created&&!game.load.isLoading",timeout=70000)
+    if page.evaluate("game.state.current==='zee_intro'"):
+        page.keyboard.press('Enter')
     wait("shipyard_hall")
     step(136, 355, "blueprint")
     explore("blueprint")
