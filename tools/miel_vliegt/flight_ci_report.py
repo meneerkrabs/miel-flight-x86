@@ -20,23 +20,41 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ci"))
 
 from flight_ci_compare import (  # noqa: E402
-    hotspot_verdict,
+    aligned_start_verdict,
+    aligned_step_verdict,
     layout_summary,
     matches,
+    native_observation,
     parse_native,
     parse_web,
+    part_overlaps,
     reaction,
     screen_verdict,
     similarity,
     split_jobs,
     telemetry_summary,
-    tour_verdict,
+    web_observation,
+)
+from flight_replay import (  # noqa: E402
+    FORMAT,
+    STATUS,
+    assess,
+    load_deviations,
+    load_recording,
+    merge_assessments,
+    summary,
+    validate_assessment,
 )
 
 REPO = "meneerkrabs/miel-flight-x86"
 NATIVE_WORKFLOW = "native-flight-windows-readiness.yml"
 WEB_WORKFLOW = "flight-beta.yml"
 DEFAULT_OUT = Path.home() / "projects/miel-usage.0I0BbjWW/flight-ci-reports"
+# Private coordination point with the other Miel QA track: the replay schema and
+# the latest assessment are copied here (never uploaded).
+DEFAULT_SHARE = Path.home() / "projects/miel-usage.0I0BbjWW/parity-program"
+REPLAY_DIR = ROOT / "ci" / "replay"
+RECORDINGS = ("hangar_tour", "montage")
 
 
 def gh(*args: str) -> str:
@@ -161,6 +179,15 @@ def web_section(jobs: dict[str, dict], info: dict | None) -> tuple[list[str], li
         for label, spr in web["sprites"].items():
             compact = {k: (v if not isinstance(v, list) else v[:24]) for k, v in spr.items()}
             lines.append("- Sprites `%s`: `%s`" % (label, json.dumps(compact, sort_keys=True)))
+        for label in sorted(web["parts"]):
+            geometry = web["parts"][label]
+            if geometry is None:
+                lines.append("- Onderdelen `%s`: niet beschikbaar" % label)
+                continue
+            lines.append("- Onderdelen `%s` (x, y, w, h, centrum, partij-id bij pick): `%s`" % (label, json.dumps(geometry, sort_keys=True)))
+            overlaps = part_overlaps(geometry)
+            if overlaps:
+                lines.append("- Overlap `%s` (kandidaten voor occlusie): `%s`" % (label, json.dumps(overlaps, sort_keys=True)))
         for h in web["hotspots"]:
             lines.append("- Hotspot %s (%d,%d): %s -> %s" % (h["label"], h["x"], h["y"], h["before"], h["after"]))
         for phase, values in web["sub_numeric"].items():
@@ -179,7 +206,8 @@ def web_section(jobs: dict[str, dict], info: dict | None) -> tuple[list[str], li
     return lines, blockers, features, hotspots
 
 
-def compare_section(native: dict | None, features: dict, hotspots: list | None = None) -> tuple[list[str], list[str]]:
+def compare_section(native: dict | None, features: dict) -> tuple[list[str], list[str]]:
+    """Screen recognition after the name choice; the step-by-step verdicts live in replay_section."""
     lines, blockers = [], []
     lines.append("## Vergelijking native vs web")
     lines.append("")
@@ -210,52 +238,6 @@ def compare_section(native: dict | None, features: dict, hotspots: list | None =
         lines.append("- **Hangarherkenning**: ONBESLIST — geen rustende native meting of geen web-hangarkenmerken.")
         blockers.append("Hangarherkenning onbeslist: metingen ontbreken.")
     lines.append("")
-    lines.append("### Selectie en slepen (rondleiding met de pointerposities van de web)")
-    by_label = {snap.get("label"): snap for snap in rows}
-    settled_rows = [r for r in rows if str(r.get("label", "")).startswith("t")]
-    previous = settled_rows[-1] if settled_rows else None
-    for probe in ((native or {}).get("observation", {}).get("pointer_probes") or []):
-        label = probe["label"]
-        after = by_label.get(label)
-        if label.startswith("grid") or after is None:
-            continue
-        verdict = tour_verdict(label, after, previous, flat)
-        lines.append(verdict_line("%s (%d,%d)" % (label, probe.get("x") or 0, probe.get("y") or 0), verdict))
-        if label == "door_400_240" and verdict["status"] != "OVEREEN":
-            blockers.append("De deurklik opent native geen met de web overeenkomende binnenkijker (%s)." % verdict["detail"])
-        if label == "shelf_xy" and verdict["status"] != "OVEREEN":
-            blockers.append("De plankenstand (selectie) is native nog niet overeenkomstig bewezen (%s)." % verdict["detail"])
-        previous = after
-    grid = [p for p in ((native or {}).get("observation", {}).get("pointer_probes") or []) if p["label"].startswith("grid")]
-    if hotspots:
-        lines.append("")
-        lines.append("### Hotspots: gelijke klik, gelijke reactie?")
-        lines.append("")
-        lines.append("| web klik | web reactie | native reactie | oordeel |")
-        lines.append("|---|---|---|---|")
-        probes = {p.get("label"): p for p in ((native or {}).get("observation", {}).get("pointer_probes") or [])}
-        order = [r.get("label") for r in rows]
-        for h in hotspots:
-            label = {"door": "door_%d_%d" % (h["x"], h["y"]), "shelf": ("shelf_xy" if (h["x"], h["y"]) == (197, 216) else "shelf_%d_%d" % (h["x"], h["y"]))}.get(h["label"], h["label"])
-            label = {(103, 201): "outside_xy", (400, 240): "door_400_240", (454, 168): "door_454_168"}.get((h["x"], h["y"]), label)
-            probe = probes.get(label)
-            index = order.index(label) if label in order else None
-            before = rows[index - 1] if index else None
-            verdict = hotspot_verdict(h, probe, by_label.get(label), flat, before)
-            native_txt = "niet gemeten op dit punt" if not probe else ("delta %d%s" % (probe.get("delta") or 0, "" if probe.get("reacted") else " (geen reactie)"))
-            lines.append("| %s (%d,%d) | %s -> %s | %s | **%s** — %s |" % (
-                h["label"], h["x"], h["y"], h["before"], h["after"], native_txt, verdict["status"], verdict["detail"]))
-    if grid:
-        lines.append("")
-        lines.append("Reactiekaart (delta per klik; * = reactie boven ambient+38):")
-        xs = sorted({p["x"] for p in grid})
-        ys = sorted({p["y"] for p in grid})
-        lines.append("| y \\ x | " + " | ".join(str(x) for x in xs) + " |")
-        lines.append("|---|" + "---|" * len(xs))
-        for y in ys:
-            cells = ["%d%s" % (p.get("delta") or 0, "*" if p.get("reacted") else "") for p in grid if p["y"] == y]
-            lines.append("| %d | %s |" % (y, " | ".join(cells)))
-    lines.append("")
     lines.append("### Vlucht, fysica, snelheid, hoogte, brandstof, besturing, botsing, landing, camera, missies")
     lines.append("- **Web**: telemetrie van het vaste script gepubliceerd (zie web-sectie). Alleen web; geen native tegenhanger.")
     lines.append("- **Native**: ONBESLIST — geen opstijging gemeten; het vliegtuig is native nog niet gemonteerd via spelersinvoer.")
@@ -264,11 +246,104 @@ def compare_section(native: dict | None, features: dict, hotspots: list | None =
     return lines, blockers
 
 
+def replay_section(native: dict | None, jobs: dict[str, dict], native_info: dict | None, web_info: dict | None,
+                   deviations: list) -> tuple[list[str], list[str], list]:
+    """Shared recordings: the same ordinary input in both builds, judged step by step.
+
+    Returns the markdown lines, blockers and the assessment documents in the
+    shared replay format (ci/flight_replay.py) for the JSON report.
+    """
+    lines, blockers, parts = [], [], []
+    executed = list((native or {}).get("observation", {}).get("recordings") or [])
+    for name, phase in (jobs.get("best") or {}).get("recordings", {}):
+        if name not in executed:
+            executed.append(name)
+    lines.append("## Gedeelde replay (zelfde invoer in beide builds)")
+    lines.append("")
+    lines.append("- Formaat: `%s`; opnames in `ci/replay/`; register voor bewuste afwijkingen: `ci/replay/deviations.json` (%d geregistreerd)." % (FORMAT, len(deviations)))
+    if not executed:
+        lines.append("- Geen opname door beide builds uitgevoerd.")
+        blockers.append("Geen gedeelde opname uitgevoerd: native publiceerde geen `recordings` en web geen `Recording`-regel.")
+    native_run = _run_info(native_info)
+    web_run = _run_info(web_info)
+    for name in RECORDINGS + tuple(n for n in executed if n not in RECORDINGS):
+        path = REPLAY_DIR / (name + ".json")
+        if not path.is_file() and name not in executed:
+            continue
+        if not path.is_file():
+            blockers.append("Opname %s is uitgevoerd maar het bestand ontbreekt in deze checkout." % name)
+            continue
+        recording = load_recording(path)
+        web = jobs.get("best") or {}
+        web_doc = web_observation(web, recording, "steps", web_run)
+        native_doc = native_observation(native, recording, "steps", native_run) if native else None
+        assessment = assess(recording, native_doc, web_doc, aligned_step_verdict, deviations)
+        parts.append(assessment)
+        counts = summary(assessment)
+        lines.append("")
+        lines.append("### Opname `%s` (`%s`)" % (name, assessment["recording_sha256"][:12]))
+        lines.append("- Native: %s; web: %s." % (_run_text(assessment["native"]["run"]), _run_text(assessment["web"]["run"])))
+        lines.append("- Oordeel: %s." % ", ".join("%s %d" % (s, counts[s]) for s in STATUS if counts[s]))
+        start = aligned_start_verdict(native, web_doc)
+        lines.append(verdict_line("startstand van de gedeelde stappen (native rustend scherm vs web vóór stap 1)", start))
+        if start["status"] != "OVEREEN":
+            blockers.append("Startstand van opname %s niet gelijk: %s" % (name, start["detail"]))
+        lines.append("")
+        lines.append("| stap | invoer | web view ervoor → erna | web receipt | native delta | oordeel |")
+        lines.append("|---|---|---|---|---|---|")
+        for check in assessment["checks"]:
+            lines.append("| %s | %s | %s → %s | %s | %s | **%s** — %s |" % (
+                check["id"], _input_text(check["input"]), check["web"]["before"] or "-", check["web"]["after"] or "-",
+                check["web"]["receipt"] or "-", check["native"]["delta"] if check["native"]["delta"] is not None else "-", check["status"], check["detail"]))
+            if check["deviation"]:
+                lines.append("| ↳ bewuste afwijking `%s` | %s | sinds %s | | | |" % (check["deviation"]["id"], check["deviation"]["reason"], check["deviation"]["since"]))
+        if assessment["stale_deviations"]:
+            lines.append("")
+            lines.append("- Geregistreerde afwijkingen die niet meer waargenomen worden: %s" % ", ".join("`%s`" % s["id"] for s in assessment["stale_deviations"]))
+        blockers += assessment["blockers"]
+        diverged = [c for c in assessment["checks"] if "niet uitgelijnd" in c["detail"]]
+        if diverged:
+            blockers.append("Opname %s: %d stappen niet vergelijkbaar omdat de views na een afwijking uit elkaar lopen (vanaf `%s`)." % (name, len(diverged), diverged[0]["id"]))
+    lines.append("")
+    return lines, blockers, parts
+
+
+def _run_info(info: dict | None) -> dict:
+    if not info:
+        return {}
+    return {"id": info.get("databaseId"), "url": info.get("url"), "sha": (info.get("headSha") or "")[:7], "branch": info.get("headBranch")}
+
+
+def _run_text(run: dict) -> str:
+    if not run or not run.get("id"):
+        return "geen run"
+    return "[%s](%s) (`%s`)" % (run.get("id"), run.get("url"), run.get("sha"))
+
+
+def _input_text(data: dict) -> str:
+    kind = data.get("type")
+    if kind in ("click", "move"):
+        return "%s (%d,%d)" % (kind, data.get("x", 0), data.get("y", 0))
+    if kind == "drag":
+        return "drag (%d,%d)→(%d,%d)" % (data["from"][0], data["from"][1], data["to"][0], data["to"][1])
+    if kind == "key":
+        return "key %s" % data.get("key")
+    if kind == "type":
+        return "type %s" % data.get("text")
+    return "wait %d ms" % data.get("ms", 0)
+
+
 def build(native_id: int | None, web_id: int | None) -> tuple[str, dict]:
     native_info = meta(native_id) if native_id else None
     web_info = meta(web_id) if web_id else None
     native = parse_native(log(native_id)) if native_id else None
     jobs = {name: parse_web(text) for name, text in split_jobs(log(web_id)).items() if name.startswith("web-contract")} if web_id else {}
+    # The airborne job visits every hangar view, so its recordings are the web observation.
+    best = max(jobs, key=lambda name: (":airborne)" in name, len(jobs[name]["recordings"])), default=None)
+    if best is not None:
+        jobs["best"] = jobs[best]
+    deviations_path = REPLAY_DIR / "deviations.json"
+    deviations = load_deviations(deviations_path) if deviations_path.is_file() else []
     now = dt.datetime.now(dt.timezone.utc).astimezone()
     out = ["# Miel flight CI — voortgangsrapport ( privé, alleen op deze mini )",
            "",
@@ -276,20 +351,39 @@ def build(native_id: int | None, web_id: int | None) -> tuple[str, dict]:
            "- Repo: %s (publiek); tijdelijke GitHub-runners, geen eigen runners." % REPO,
            "- Beleid: alleen gepubliceerde telwaarden; geen pixels, logs of privégegevens; expliciet onbeslist bij ontbrekend bewijs.",
            ""]
-    blockers = []
     native_lines, native_blockers = native_section(native, native_info)
     web_lines, web_blockers, features, hotspots = web_section(jobs, web_info)
-    compare_lines, compare_blockers = compare_section(native, features, hotspots)
-    blockers += native_blockers + web_blockers + compare_blockers
-    out += native_lines + [""] + web_lines + [""] + compare_lines
-    out += ["", "## Blokkades", ""] + ["- " + b for b in blockers]
+    compare_lines, compare_blockers = compare_section(native, features)
+    replay_lines, replay_blockers, assessments = replay_section(native, jobs, native_info, web_info, deviations)
+    blockers = _unique(native_blockers + web_blockers + compare_blockers + replay_blockers)
+    out += native_lines + [""] + web_lines + [""] + compare_lines + [""] + replay_lines
+    out += ["## Blokkades", ""] + ["- " + b for b in blockers]
+    replay = merge_assessments(assessments) if assessments else {
+        "format": FORMAT, "kind": "assessment", "recordings": [], "checks": [], "counts": dict.fromkeys(STATUS, 0),
+        "deviations": [], "stale_deviations": [], "blockers": ["Geen gedeelde opname uitgevoerd."],
+    }
+    replay["generated"] = now.isoformat()
+    replay["blockers"] = blockers
+    errors = validate_assessment(replay)
+    if errors:
+        raise ValueError("replay assessment invalid: " + "; ".join(errors[:3]))
     data = {
         "generated": now.isoformat(),
         "native": {"run": native_info, "result": native},
-        "web": {"run": web_info, "jobs": jobs},
+        "web": {"run": web_info, "jobs": {name: job for name, job in jobs.items() if name != "best"}},
+        "replay": replay,
         "blockers": blockers,
     }
     return "\n".join(out) + "\n", data
+
+
+def _unique(items: list) -> list:
+    seen, out = set(), []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
 
 
 def main() -> None:
@@ -299,6 +393,8 @@ def main() -> None:
     parser.add_argument("--native-branch", default="ci/native-evidence")
     parser.add_argument("--web-branch", default="master", help="web-secrets draaien alleen op master")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--share", type=Path, default=DEFAULT_SHARE,
+                        help="privé map voor coördinatie: schema, opnames en laatste beoordeling (nooit geüpload)")
     args = parser.parse_args()
     native = args.native or (latest(NATIVE_WORKFLOW, args.native_branch) or {}).get("databaseId")
     web = args.web or (latest(WEB_WORKFLOW, args.web_branch) or {}).get("databaseId")
@@ -309,6 +405,17 @@ def main() -> None:
     path.write_text(text, encoding="utf-8")
     (args.out / "latest.md").write_text(text, encoding="utf-8")
     (args.out / "latest.json").write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+    replay_text = json.dumps(data["replay"], indent=1, sort_keys=True)
+    (args.out / "latest.replay.json").write_text(replay_text, encoding="utf-8")
+    if args.share:
+        args.share.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (args.share / "latest.replay.json").write_text(replay_text, encoding="utf-8")
+        (args.share / "latest.md").write_text(text, encoding="utf-8")
+        for name in ("REPLAY_SCHEMA.md",) + tuple(p.name for p in sorted(REPLAY_DIR.glob("*.json"))):
+            source = REPLAY_DIR / name
+            if source.is_file():
+                (args.share / name).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+        print("Gedeeld met parity-program: %s" % args.share)
     print(text)
     print("Geschreven: %s" % path)
 

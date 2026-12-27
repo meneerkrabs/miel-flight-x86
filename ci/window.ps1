@@ -173,6 +173,7 @@ $events+=[GameScreen]::Scene()
 # Per-snapshot colour-class counts only: no pixels, text or titles leave this host.
 $timeline=New-Object System.Collections.ArrayList
 $pointerProbes=New-Object System.Collections.ArrayList
+$executed=New-Object System.Collections.ArrayList
 $loginSubmitted=$false
 function Snap($label) {
   [GameScreen]::Measure($GameProcess.Id)
@@ -208,39 +209,52 @@ if ($selected -and [GameScreen]::Active($GameProcess.Id) -and [GameScreen]::dial
       return $m
     }
     $reaction=(Ambient)+38
-    # Hangar tour with the pointer positions the web build uses (640x480). Each stop is an
-    # ordinary click, a snapshot, and a step of the pointer away; order keeps the views
-    # alternating so every hotspot is tested from the view the web tests it in.
-    $tour=@(
-      @{x=400;y=240;label='door_400_240'},
-      @{x=197;y=216;label='shelf_xy'},
-      @{x=53;y=273;label='inside_from_shelf'},
-      @{x=103;y=201;label='outside_xy'},
-      @{x=454;y=168;label='door_454_168'},
-      @{x=400;y=240;label='door_again'},
-      @{x=160;y=216;label='shelf_160_216'},
-      @{x=53;y=273;label='inside_after_160'},
-      @{x=197;y=180;label='shelf_197_180'},
-      @{x=53;y=273;label='inside_after_180'}
-    )
+    # Shared recordings (ci/replay/*.json): the same ordinary input the web probe performs
+    # in the 640x480 client space, executed here with the relative pointer. Every step is
+    # followed by a snapshot labelled with the step id and a step of the pointer away, so
+    # the report aligns both builds step by step. The login diagnostics above are the
+    # recording's native setup; only the shared steps run here.
+    $VK=@{Enter=@(0x0D,28);Shift=@(0x10,42);Escape=@(0x1B,1);Space=@(0x20,57);ArrowDown=@(0x28,80);ArrowUp=@(0x26,72);ArrowLeft=@(0x25,75);ArrowRight=@(0x27,77);w=@(0x57,17)}
     try {
-    foreach ($probe in $tour) {
-      if (-not [GameScreen]::Active($GameProcess.Id)) {break}
-      [GameScreen]::Scan($GameProcess.Id)
-      if ([GameScreen]::dialogs -gt 0) {break}
-      [void][GameScreen]::Click($GameProcess.Id,$probe.x,$probe.y)
-      Wait 2.5
-      Snap $probe.label
-      $events+=[GameScreen]::Scene()
-      [void]$pointerProbes.Add(@{x=$probe.x;y=$probe.y;label=$probe.label;delivery='relative';delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction);ambient=($reaction-38)})
-      [void][GameScreen]::RelMove($GameProcess.Id,320,470)
-      Wait 0.8
-      $reaction=(Ambient)+38
+    foreach ($name in @('hangar_tour','montage')) {
+      $path=Join-Path $PSScriptRoot ('replay/'+$name+'.json')
+      if (-not (Test-Path $path)) { continue }
+      $rec=$null
+      try { $rec=Get-Content $path -Raw | ConvertFrom-Json } catch { $rec=$null }
+      if ($null -eq $rec -or $null -eq $rec.steps) { $events+=('replay_invalid_'+$name); continue }
+      [void]$executed.Add($name)
+      foreach ($step in @($rec.steps)) {
+        if (-not [GameScreen]::Active($GameProcess.Id)) { break }
+        [GameScreen]::Scan($GameProcess.Id)
+        if ([GameScreen]::dialogs -gt 0) { break }
+        $i=$step.input
+        if ($null -ne $i) {
+          switch ([string]$i.type) {
+            'wait' { Wait (([double]$i.ms)/1000) }
+            'key' { $k=[string]$i.key; if (-not $VK.ContainsKey($k)) { throw ('unknown key '+$k) }; [void][GameScreen]::Tap($GameProcess.Id,[byte]($VK[$k][0]),[byte]($VK[$k][1])) }
+            'type' { [void][GameScreen]::Type($GameProcess.Id,[string]$i.text) }
+            'click' { [void][GameScreen]::Click($GameProcess.Id,[int]$i.x,[int]$i.y) }
+            'move' { [void][GameScreen]::RelMove($GameProcess.Id,[int]$i.x,[int]$i.y) }
+            'drag' { [void][GameScreen]::Drag($GameProcess.Id,[int]$i.from[0],[int]$i.from[1],[int]$i.to[0],[int]$i.to[1],[int]$i.steps) }
+            default { throw ('unknown input '+[string]$i.type) }
+          }
+        }
+        if ($step.settle_ms) { Wait (([double]$step.settle_ms)/1000) }
+        $label=[string]$step.id
+        Snap $label
+        $events+=[GameScreen]::Scene()
+        $px=$i.x; $py=$i.y
+        if ([string]$i.type -eq 'drag') { $px=$i.from[0]; $py=$i.from[1] }
+        [void]$pointerProbes.Add(@{x=$px;y=$py;label=$label;delivery='relative';type=[string]$i.type;delta=$timeline[$timeline.Count-1].delta;reacted=($timeline[$timeline.Count-1].delta -ge $reaction);ambient=($reaction-38)})
+        [void][GameScreen]::RelMove($GameProcess.Id,320,470)
+        Wait 0.8
+        $reaction=(Ambient)+38
+      }
     }
-    } catch { $events+='pointer_focus_lost' }
+    } catch { $m=[string]$_.Exception.Message; if ($m.Length -gt 48) { $m=$m.Substring(0,48) }; $events+=('replay_stopped_'+$m) }
     $events+=[GameScreen]::Scene()
   }
 }
 $GameProcess.Refresh()
 if ($GameProcess.HasExited) {throw 'process ended'}
-@{desktop_height=[GameScreen]::GetSystemMetrics(1);visual_candidates=$events;client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause;login_submitted=$loginSubmitted;timeline=$timeline;pointer_probes=$pointerProbes}
+@{desktop_height=[GameScreen]::GetSystemMetrics(1);visual_candidates=$events;client_width=[GameScreen]::clientWidth;client_height=[GameScreen]::clientHeight;sample_colors=[GameScreen]::colors;changed_samples=[GameScreen]::changed;hardware_selected=$selected;width=[GameScreen]::width;height=[GameScreen]::height;children=[GameScreen]::children;labels=[GameScreen]::labels;edits=[GameScreen]::editCount;windows=[GameScreen]::windows;dialogs=[GameScreen]::dialogs;game_sized_clients=[GameScreen]::surfaces;dialog_category=[GameScreen]::cause;login_submitted=$loginSubmitted;recordings=@($executed);timeline=$timeline;pointer_probes=$pointerProbes}

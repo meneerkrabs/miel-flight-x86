@@ -23,20 +23,49 @@ HOTSPOT = re.compile(r"Hotspot (\S+) \((\d+),(\d+)\): (\S+) -> (\S+)")
 AIRBORNE = re.compile(r"(Airborne: .*)$")
 STATE = re.compile(r"Flight state after script: (\[.*\])\s*$")
 FAILED = re.compile(r"FAILED at (\S+)")
+# Shared replay format lines (ci/flight_replay.py): one row per executed step and
+# one observation document per recording and phase; read-only part geometry.
+REPLAY = re.compile(r"Replay (\S+) (\S+) (\{.*\})\s*$")
+RECORDING = re.compile(r"Recording (\{.*\})\s*$")
+PARTS = re.compile(r"Parts (\S+) (\[.*\]|null)\s*$")
 # Minimum share of changed grid samples before a screen is said to have responded.
 RESPONSE_SAMPLES = GRID // 20
 MATCH = 0.95
+# Web drag receipts that mean a part was actually picked up.
+PICKED = ("DRAG_STARTED", "DRAG_PREVIEW", "DROP_REQUESTED", "SNAP_COMMITTED", "DROP_COMMITTED")
 
 
 def parse_web(text):
     """Collect published feature counts and flight telemetry from a web job log."""
-    out = {"features": {}, "layouts": {}, "sprites": {}, "hotspots": [], "sub_numeric": {}, "flight_numeric": None, "telemetry": None, "airborne": None, "state": None, "failed_at": None, "stages": 0}
+    out = {"features": {}, "layouts": {}, "sprites": {}, "hotspots": [], "sub_numeric": {}, "flight_numeric": None, "telemetry": None, "airborne": None, "state": None, "failed_at": None, "stages": 0, "replay": {}, "recordings": {}, "parts": {}}
     for raw in text.splitlines():
         line = raw.split("\t")[-1].strip()
         line = re.sub(r"^\S+Z ", "", line)
         if STAGE.match(line):
             out["stages"] += 1
             continue
+        m = PARTS.search(line)
+        if m:
+            try:
+                out["parts"][m.group(1)] = json.loads(m.group(2))
+            except ValueError:
+                out["parts"][m.group(1)] = None
+            continue
+        m = RECORDING.search(line)
+        if m:
+            try:
+                doc = json.loads(m.group(1))
+                out["recordings"][(doc.get("recording"), doc.get("phase"))] = doc
+                continue
+            except ValueError:
+                pass
+        m = REPLAY.search(line)
+        if m:
+            try:
+                out["replay"][m.group(2)] = json.loads(m.group(3))
+                continue
+            except ValueError:
+                pass
         m = LAYOUT.search(line)
         if m:
             out["layouts"][m.group(1)] = json.loads(m.group(2))
@@ -286,3 +315,148 @@ def tour_verdict(label, after, before, features, threshold=MATCH):
     verdict = screen_verdict(after.get("classes"), features, expected[0], threshold)
     verdict["detail"] = "reactie %d; %s" % (delta, verdict["detail"])
     return verdict
+
+
+# --- Shared replay format: both builds execute the same recording (ci/flight_replay.py). ---
+
+
+def _snap(row):
+    if not row:
+        return None
+    return {k: row.get(k) for k in ("classes", "delta", "distinct", "scene") if k in row}
+
+
+def _classes(sample):
+    counts = (sample or {}).get("classes")
+    return counts if isinstance(counts, dict) and counts else None
+
+
+def native_observation(native, recording, phase="steps", run=None):
+    """Observation rows for the steps of a recording as the native timeline labelled them.
+
+    The native probe labels every snapshot with the step id; the row's `before`
+    is the timeline entry just before it (the settled login screen for the first step).
+    """
+    from flight_replay import observation, step_input
+
+    rows_all = timeline(native)
+    steps = {step["id"]: step_input(step) for step in _recording_steps(recording, phase)}
+    rows = []
+    for index, snap in enumerate(rows_all):
+        if snap["label"] not in steps:
+            continue
+        rows.append(
+            {
+                "id": snap["label"],
+                "input": steps[snap["label"]],
+                "before": _snap(rows_all[index - 1]) if index else None,
+                "after": _snap(snap),
+                "delivery": "relative",
+            }
+        )
+    return observation("native", recording, phase, rows, run)
+
+
+def _recording_steps(recording, phase):
+    from flight_replay import steps_of
+
+    return steps_of(recording, phase) if phase == "steps" else steps_of(recording, phase, "native")
+
+
+def web_observation(web, recording, phase="steps", run=None):
+    """The observation document the web probe published for a recording phase, with the run filled in."""
+    doc = (web or {}).get("recordings", {}).get((recording["name"], phase))
+    if not doc:
+        rows = []
+    else:
+        rows = doc.get("steps") or []
+    from flight_replay import observation
+
+    return observation("web", recording, phase, rows, run)
+
+
+def aligned_step_verdict(step, web_row, native_row, native_previous=None, threshold=MATCH):
+    """Same ordinary input in both builds: did both screens end up the same way?
+
+    Explicitly undecided when either build published no colour classes for the
+    step or the native has no measurement before it; never guesses a view.
+    """
+    if (step.get("input") or {}).get("type") == "drag":
+        return drag_verdict(step, web_row, native_row, native_previous, threshold)
+    web_before = (web_row.get("before") or {}).get("view")
+    web_after = (web_row.get("after") or {}).get("view")
+    web_classes = _classes(web_row.get("after"))
+    before = native_row.get("before") or _snap(native_previous)
+    after = native_row.get("after") or {}
+    native_classes = _classes(after)
+    if web_classes is None or native_classes is None:
+        missing = " en ".join(b for b, ok in (("web", web_classes is not None), ("native", native_classes is not None)) if not ok)
+        return {"status": "ONBESLIST", "detail": "kleurklassen ontbreken bij %s" % missing, "best": []}
+    reacted = reaction(before, after)
+    if reacted is None:
+        return {"status": "ONBESLIST", "detail": "geen native meting vóór de stap", "best": []}
+    cosine = similarity(native_classes, web_classes)
+    delta = after.get("delta") or 0
+    web_changed = web_before != web_after
+    if web_changed and reacted:
+        if cosine >= threshold:
+            return {"status": "OVEREEN", "detail": "beide reageren: web %s -> %s, native delta %d; schermen cosinus %.3f" % (web_before, web_after, delta, cosine), "best": []}
+        return {"status": "AFWIJKING", "detail": "beide reageren: web %s -> %s, native delta %d, maar schermen verschillen (cosinus %.3f)" % (web_before, web_after, delta, cosine), "best": []}
+    if web_changed and not reacted:
+        return {"status": "AFWIJKING", "detail": "web %s -> %s, native geen zichtbare reactie (delta %d)" % (web_before, web_after, delta), "best": []}
+    if not web_changed and reacted:
+        return {"status": "AFWIJKING", "detail": "web blijft in %s, native reageert (delta %d)" % (web_before, delta), "best": []}
+    if cosine >= threshold:
+        return {"status": "OVEREEN", "detail": "beide zonder overgang (web blijft in %s); schermen cosinus %.3f" % (web_before, cosine), "best": []}
+    return {"status": "ONBESLIST", "detail": "beide zonder overgang, maar schermen verschillen (cosinus %.3f): views niet uitgelijnd" % cosine, "best": []}
+
+
+def drag_verdict(step, web_row, native_row, native_previous=None, threshold=MATCH):
+    """A drag at the same point in both builds: picked up on the web, visible reaction natively?
+
+    The native probe sees colour classes only, so equality of the moved part is
+    never claimed; the verdict is about the ordinary input having an effect.
+    """
+    receipt = web_row.get("receipt")
+    picked = receipt in PICKED
+    before = native_row.get("before") or _snap(native_previous)
+    after = native_row.get("after") or {}
+    delta = after.get("delta") or 0
+    reacted = reaction(before, after)
+    if reacted is None:
+        return {"status": "ONBESLIST", "detail": "geen native meting rond de sleep", "best": []}
+    if picked and reacted:
+        return {"status": "OVEREEN", "detail": "web pakt het onderdeel (%s); native scherm reageert op dezelfde sleep (delta %d); gelijkheid van het onderdeel niet bewezen" % (receipt, delta), "best": []}
+    if picked and not reacted:
+        return {"status": "AFWIJKING", "detail": "web pakt het onderdeel (%s), native geen zichtbare reactie (delta %d)" % (receipt, delta), "best": []}
+    if not picked and reacted:
+        return {"status": "AFWIJKING", "detail": "web pakt hier niets (%s), native reageert (delta %d)" % (receipt, delta), "best": []}
+    return {"status": "ONBESLIST", "detail": "web pakt hier niets (%s) en native reageert niet (delta %d); native invoer niet bewezen" % (receipt, delta), "best": []}
+
+
+def aligned_start_verdict(native, web_recording_doc, threshold=MATCH):
+    """Did both builds start the shared steps in the same view (colour classes)?"""
+    rows = timeline(native)
+    settled = [r for r in rows if str(r.get("label", "")).startswith("t")]
+    first_step = ((web_recording_doc or {}).get("steps") or [{}])[0].get("before") if web_recording_doc else None
+    web_classes = _classes(first_step)
+    if not settled or web_classes is None:
+        return {"status": "ONBESLIST", "detail": "geen rustende native meting of geen web startmeting", "best": []}
+    cosine = similarity(settled[-1]["classes"], web_classes)
+    if cosine >= threshold:
+        return {"status": "OVEREEN", "detail": "startstand gelijk: cosinus %.3f" % cosine, "best": []}
+    return {"status": "AFWIJKING", "detail": "startstand verschillend: cosinus %.3f" % cosine, "best": []}
+
+
+def part_overlaps(parts):
+    """Intersections of published part rectangles: candidate points for occlusion checks."""
+    out = []
+    for i, a in enumerate(parts or []):
+        for j, b in enumerate(parts or []):
+            if j <= i:
+                continue
+            x1, y1 = max(a["x"], b["x"]), max(a["y"], b["y"])
+            x2, y2 = min(a["x"] + a["w"], b["x"] + b["w"]), min(a["y"] + a["h"], b["y"] + b["h"])
+            if x2 > x1 and y2 > y1:
+                out.append({"parts": [a.get("part"), b.get("part")], "x": x1, "y": y1, "w": x2 - x1, "h": y2 - y1, "cx": (x1 + x2) // 2, "cy": (y1 + y2) // 2})
+    return out
