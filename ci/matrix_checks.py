@@ -11,6 +11,13 @@ from flight_ci_compare import (
 )
 
 
+def step_id(index, verb):
+    """Shared step id of the road/water semantic actions: rw_<index>_<verb>."""
+    if type(index) is not int or index < 0 or not isinstance(verb, str) or not verb:
+        raise ValueError("bad step")
+    return "rw_%d_%s" % (index, verb)
+
+
 def coverage(row):
     if (
         set(row) != {"total", "complete", "unknown"}
@@ -171,14 +178,32 @@ def exercise(page, world, click):
             raise RuntimeError("hover changed scene")
         emit(f"Hover sweep: 24 samples, seed {seed}")
 
+    from flight_beta import features
     from semantic_paths import target, motion, progress
 
     seed = int(os.environ.get("SEMANTIC_SEED") or os.environ.get("SEED", "17"))
+    # The native car/boat adapter (private) pairs its snapshots by these ids: one
+    # ordinary click per action, the colour classes before and after it, and the
+    # views it connects. Counts only, like every other web observation.
+    emit("World: " + world)
+    emit("Start condition: " + os.environ.get("ROAD_WATER_START", "unknown"))
+    emit("Semantic seed: " + str(seed))
+    counter = [0]
 
     def act(verb, destination):
+        sid = step_id(counter[0], verb)
+        counter[0] += 1
         emit("Semantic action: " + verb)
         initial = progress(page)
-        step(*target(verb, "web"), destination)
+        x, y = target(verb, "web")
+        before = page.evaluate("game.state.current")
+        features(page, sid + "_before")
+        step(x, y, destination)
+        emit(
+            "Hotspot %s (%d,%d): %s -> %s"
+            % (sid, x, y, before, page.evaluate("game.state.current"))
+        )
+        features(page, sid)
         observed = progress(page)
         if initial != observed:
             emit(

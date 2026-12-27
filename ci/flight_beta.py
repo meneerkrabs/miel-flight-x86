@@ -465,6 +465,12 @@ def flight(page):
 def run():
     from playwright.sync_api import sync_playwright
 
+    fixture = os.environ.get("MIEL_FLIGHT_FIXTURE", "")
+    # Start condition of the car/boat exercises, published as a label only: the
+    # first bytes of a synthetic fixture's hash or 'fresh' for a new profile.
+    os.environ["ROAD_WATER_START"] = (
+        "fixture:" + hashlib.sha256(fixture.encode()).hexdigest()[:8] if fixture else "fresh"
+    )
     saved = profile(os.environ.pop("MIEL_FLIGHT_FIXTURE", ""))
     pw = os.environ.pop("MIEL_BETA_PASSWORD", "")
     ref = reference()
