@@ -72,7 +72,8 @@ def summarize(report: Path) -> list:
         return ["Geen rapport beschikbaar."]
     text = report.read_text(encoding="utf-8")
     head, _, tail = text.partition("## Blokkades")
-    keep = [line for line in head.splitlines() if line.startswith("- Run:") or line.startswith("- **")]
+    keep = [line for line in head.splitlines() if line.startswith(("- Run:", "- **", "### Opname", "- Oordeel:", "- Native zoekscan"))
+            or (line.startswith("| ") and "**AFWIJKING**" in line)]
     blockers = []
     for line in tail.splitlines():
         if line.startswith("- "):

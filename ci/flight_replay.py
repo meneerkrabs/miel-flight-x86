@@ -44,6 +44,10 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9_]*$")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_]*$")
 MAX_SETTLE_MS = 60000
 MATCH = 0.95
+# Local change measurement around named points, identical in both probes.
+REGION_BOX = 64
+REGION_SIDE = 16
+REGION_TOLERANCE = 32
 
 
 def _int(value):
@@ -171,6 +175,13 @@ def validate_recording(doc):
                     errors.append("%s: expect_view moet een viewnaam zijn" % spot)
                 if "when_view" in step and (phase == "steps" or not (isinstance(step["when_view"], str) and ID.match(step["when_view"]))):
                     errors.append("%s: when_view mag alleen in setup/teardown en moet een viewnaam zijn" % spot)
+                if "regions" in step:
+                    points = step["regions"]
+                    if not isinstance(points, list) or len(points) != 3:
+                        errors.append("%s: regions moet [bron, doel, controle] zijn" % spot)
+                    else:
+                        for point in points:
+                            _point(point, errors, spot + ".regions")
                 if "align" in step:
                     _align(step["align"], phase, errors, spot)
                 if "label" in step and not (isinstance(step["label"], str) and ID.match(step["label"])):

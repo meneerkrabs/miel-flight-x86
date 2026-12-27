@@ -55,7 +55,7 @@ def parse_web(text):
         if m:
             try:
                 doc = json.loads(m.group(1))
-                out["recordings"][(doc.get("recording"), doc.get("phase"))] = doc
+                out["recordings"]["%s/%s" % (doc.get("recording"), doc.get("phase"))] = doc
                 continue
             except ValueError:
                 pass
@@ -188,6 +188,7 @@ def timeline(native):
                 "distinct": snap.get("distinct"),
                 "dominant": dominant(snap.get("classes") or {}),
                 "classes": snap.get("classes") or {},
+                "regions": snap.get("regions"),
             }
         )
     return rows
@@ -323,7 +324,7 @@ def tour_verdict(label, after, before, features, threshold=MATCH):
 def _snap(row):
     if not row:
         return None
-    return {k: row.get(k) for k in ("classes", "delta", "distinct", "scene") if k in row}
+    return {k: row.get(k) for k in ("classes", "delta", "distinct", "scene", "regions") if row.get(k) is not None}
 
 
 def _classes(sample):
@@ -365,7 +366,7 @@ def _recording_steps(recording, phase):
 
 def web_observation(web, recording, phase="steps", run=None):
     """The observation document the web probe published for a recording phase, with the run filled in."""
-    doc = (web or {}).get("recordings", {}).get((recording["name"], phase))
+    doc = (web or {}).get("recordings", {}).get("%s/%s" % (recording["name"], phase))
     if not doc:
         rows = []
     else:
@@ -381,6 +382,8 @@ def aligned_step_verdict(step, web_row, native_row, native_previous=None, thresh
     Explicitly undecided when either build published no colour classes for the
     step or the native has no measurement before it; never guesses a view.
     """
+    if web_row.get("regions") or (native_row.get("after") or {}).get("regions"):
+        return region_verdict(web_row, native_row)
     if (step.get("input") or {}).get("type") == "drag":
         return drag_verdict(step, web_row, native_row, native_previous, threshold)
     web_before = (web_row.get("before") or {}).get("view")
@@ -417,6 +420,8 @@ def drag_verdict(step, web_row, native_row, native_previous=None, threshold=MATC
     The native probe sees colour classes only, so equality of the moved part is
     never claimed; the verdict is about the ordinary input having an effect.
     """
+    if web_row.get("regions") or (native_row.get("after") or {}).get("regions"):
+        return region_verdict(web_row, native_row)
     receipt = web_row.get("receipt")
     picked = receipt in PICKED
     before = native_row.get("before") or _snap(native_previous)
@@ -428,10 +433,32 @@ def drag_verdict(step, web_row, native_row, native_previous=None, threshold=MATC
     if picked and reacted:
         return {"status": "OVEREEN", "detail": "web pakt het onderdeel (%s); native scherm reageert op dezelfde sleep (delta %d); gelijkheid van het onderdeel niet bewezen" % (receipt, delta), "best": []}
     if picked and not reacted:
-        return {"status": "AFWIJKING", "detail": "web pakt het onderdeel (%s), native geen zichtbare reactie (delta %d)" % (receipt, delta), "best": []}
+        return {"status": "ONBESLIST", "detail": "web pakt het onderdeel (%s); native verandering onder de drempel van het grove raster (delta %d): geen uitspraak" % (receipt, delta), "best": []}
     if not picked and reacted:
         return {"status": "AFWIJKING", "detail": "web pakt hier niets (%s), native reageert (delta %d)" % (receipt, delta), "best": []}
     return {"status": "ONBESLIST", "detail": "web pakt hier niets (%s) en native reageert niet (delta %d); native invoer niet bewezen" % (receipt, delta), "best": []}
+
+
+# A region counts as changed when at least this many of its 256 samples differ.
+REGION_CHANGED = 26
+
+
+def region_verdict(web_row, native_row):
+    """Did the same drag change the source and destination boxes alike in both builds?"""
+    web, native = web_row.get("regions"), (native_row.get("after") or {}).get("regions")
+    if not web or not native or len(web) != 3 or len(native) != 3:
+        return {"status": "ONBESLIST", "detail": "meetvakken ontbreken in een van beide builds", "best": []}
+    text = "bron/doel/controle web %d/%d/%d, native %d/%d/%d van 256" % tuple(list(web) + list(native))
+    if max(web[2], native[2]) >= REGION_CHANGED:
+        return {"status": "ONBESLIST", "detail": "controlevak verandert ook (%s)" % text, "best": []}
+    w, n = [v >= REGION_CHANGED for v in web[:2]], [v >= REGION_CHANGED for v in native[:2]]
+    if w[0] != n[0]:
+        return {"status": "AFWIJKING", "detail": "alleen %s verplaatst iets vanaf het bronpunt (%s)" % ("web" if w[0] else "native", text), "best": []}
+    if not w[0]:
+        return {"status": "ONBESLIST", "detail": "geen van beide verandert het bronvak (%s); niet opgepakt" % text, "best": []}
+    if w[1] != n[1]:
+        return {"status": "AFWIJKING", "detail": "beide verlaten het bronpunt, maar het onderdeel komt elders uit (%s)" % text, "best": []}
+    return {"status": "OVEREEN", "detail": "beide veranderen bron%s gelijk (%s); onderdeelidentiteit niet bewezen" % (" en doel" if w[1] else "", text), "best": []}
 
 
 def aligned_start_verdict(native, web_recording_doc, threshold=MATCH):

@@ -299,7 +299,8 @@ class TestAlignedJudge(unittest.TestCase):
         )
         web = parse_web(log)
         self.assertEqual(web["replay"]["door_400_240"]["after"]["view"], "outside")
-        self.assertEqual(web["recordings"][("hangar_tour", "steps")]["recording_sha256"], digest(tour()))
+        self.assertEqual(web["recordings"]["hangar_tour/steps"]["recording_sha256"], digest(tour()))
+        self.assertIn("hangar_tour/steps", json.loads(json.dumps(web, sort_keys=True))["recordings"])
         self.assertEqual(web["parts"]["hangar_shelf"][0]["part"], 27)
         self.assertEqual(web["parts"]["hangar_inside"], None)
         self.assertEqual(web["hotspots"], [{"label": "door_400_240", "x": 400, "y": 240, "before": "outside", "after": "outside"}])
@@ -341,13 +342,47 @@ class TestAlignedJudge(unittest.TestCase):
         picked = {"receipt": "DRAG_STARTED", "before": {"view": "shelf"}, "after": {"view": "shelf", "classes": SHELF}}
         missed = {"receipt": "NONE", "before": {"view": "shelf"}, "after": {"view": "shelf", "classes": SHELF}}
         self.assertEqual(drag_verdict(step, picked, reacted)["status"], "OVEREEN")
-        self.assertEqual(drag_verdict(step, picked, still)["status"], "AFWIJKING")
+        self.assertEqual(drag_verdict(step, picked, still)["status"], "ONBESLIST")
         self.assertEqual(drag_verdict(step, missed, reacted)["status"], "AFWIJKING")
         undecided = drag_verdict(step, missed, still)
         self.assertEqual(undecided["status"], "ONBESLIST")
         self.assertIn("niet bewezen", undecided["detail"])
         self.assertEqual(drag_verdict(step, picked, {"after": {"classes": SHELF, "delta": 120}})["status"], "ONBESLIST")
         self.assertEqual(aligned_step_verdict(step, picked, reacted)["status"], "OVEREEN")
+
+    def test_region_verdicts(self):
+        step = {"id": "m", "input": {"type": "drag", "from": [414, 312], "to": [200, 312]}}
+
+        def verdict(web, native):
+            return drag_verdict(step, {"regions": web}, {"after": {"regions": native}})["status"]
+
+        self.assertEqual(verdict([90, 80, 0], [95, 70, 2]), "OVEREEN")
+        self.assertEqual(verdict([90, 80, 0], [3, 2, 0]), "AFWIJKING")
+        self.assertEqual(verdict([90, 80, 0], [90, 4, 0]), "AFWIJKING")
+        self.assertEqual(verdict([3, 2, 0], [2, 1, 0]), "ONBESLIST")
+        self.assertEqual(verdict([90, 80, 40], [90, 80, 0]), "ONBESLIST")
+        self.assertEqual(verdict([90, 80, 0], None), "ONBESLIST")
+
+    def test_montage_recording_is_shelf_drags_between_known_parts(self):
+        doc = load_recording(REPLAY / "montage.json")
+        drags = [s for s in steps_of(doc) if s["input"]["type"] == "drag"]
+        self.assertEqual(len(drags), 4)
+        self.assertTrue(all(len(s["regions"]) == 3 for s in drags))
+        bad = copy.deepcopy(doc)
+        bad["steps"][1]["regions"] = [[1, 1]]
+        self.assertTrue(any("regions" in e for e in validate_recording(bad)))
+
+    def test_click_steps_with_regions_are_judged_on_the_regions(self):
+        step = {"id": "m", "input": {"type": "click", "x": 414, "y": 312}}
+        row = aligned_step_verdict(step, {"regions": [90, 0, 0]}, {"after": {"regions": [2, 0, 0]}})
+        self.assertEqual(row["status"], "AFWIJKING")
+
+    def test_region_changes_counts_only(self):
+        from flight_beta import region_changes
+
+        old = [[(10, 10, 10)] * 4]
+        new = [[(10, 10, 10), (50, 10, 10), (10, 43, 10), (10, 10, 42)]]
+        self.assertEqual(region_changes(old, new), [2])
 
     def test_aligned_start_and_overlaps(self):
         web = observation("web", tour(), "steps", web_rows())
