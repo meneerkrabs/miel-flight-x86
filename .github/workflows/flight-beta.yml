@@ -10,7 +10,10 @@ concurrency:
   group: flight-beta-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # The Direct3D 7 capability job needs a Windows runner; it counts against the
+  # Windows-run budget, so it runs only when asked for explicitly.
   windows-device:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2025
     timeout-minutes: 6
     steps:
