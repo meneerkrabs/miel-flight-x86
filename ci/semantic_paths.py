@@ -168,34 +168,92 @@ def assess_paths(native, web, seed, emit):
     return ok
 
 
+def sweep(world, seed):
+    """Euler tour of length-two contexts: every possible triple exactly once."""
+    edges = {}
+    for x, y, z in sequences(world, 3):
+        edges.setdefault((x, y), []).append(z)
+    for pair, options in edges.items():
+        options.sort(
+            key=lambda k: hashlib.sha256(f"{seed}:{pair}:{k}".encode()).digest()
+        )
+    stack = [("coast", "coast")]
+    order = []
+    while stack:
+        x, y = stack[-1]
+        options = edges[x, y]
+        if options:
+            stack.append((y, options.pop()))
+        else:
+            order.append(stack.pop())
+    order.reverse()
+    return list(order[0]) + [y for x, y in order[1:]]
+
+
+def progress(page):
+    # Aggregate, read-only. No profile names, save data or mission text in logs.
+    return page.evaluate("""()=>{const u=game.mulle.user, count=v=>v==null?null:Object.values(v).filter(x=>Number(x)>0).length;
+      return [!!u.scheepswerfUnlocked,!!u.flightUnlocked,count(u.CompletedMissions),count(u.Missions?.CompletedMissions),count(u.DIPL)]}""")
+
+
 def motion(page, world, seed):
-    # Exhaustively enumerate the bounded input domain; actually play a rotating subset.
-    actions = list(sequences(world, 3))
-    total = len(actions)
-    for i in range(4):
-        idx = (4 * seed + i) % total
-        seq = actions[idx]
-        print(f"Semantic path {world} {idx}/{total}: " + ",".join(seq), flush=True)
-        for verb in seq:
-            before = observe(page, world)
-            key = MOTION[world][verb]
-            ms = (150, 250, 400)[(seed + i) % 3]
+    route = sweep(world, seed)
+    seen = set()
+    start = progress(page)
+    last = start
+    print("Sweep start", world, seed, "progress", start, flush=True)
+    for index, verb in enumerate(route):
+        key = MOTION[world][verb]
+        ms = (100, 150, 200)[(seed + index) % 3]
+        before = observe(page, world)
+        if key:
+            page.keyboard.down(key)
+        try:
+            page.wait_for_timeout(ms)
+        finally:
             if key:
-                page.keyboard.down(key)
-            try:
-                page.wait_for_timeout(ms)
-            finally:
-                if key:
-                    page.keyboard.up(key)
+                page.keyboard.up(key)
+        try:
             after = observe(page, world)
+        except ValueError:
             print(
-                "Transition",
+                "Interrupted",
+                world,
+                index,
                 verb,
-                ms,
-                "delta",
-                *[round(b - a, 3) for a, b in zip(before, after)],
+                "completed triples",
+                len(seen),
+                "not a confirmed bug",
                 flush=True,
             )
+            raise
+        if index >= 2:
+            seen.add(tuple(route[index - 2 : index + 1]))
+        print(
+            "Transition",
+            index,
+            verb,
+            ms,
+            "delta",
+            *[round(b - a, 3) for a, b in zip(before, after)],
+            flush=True,
+        )
+        if index % 8 == 0 or index == len(route) - 1:
+            now = progress(page)
+            if now != last:
+                print("Progress change", index, now, flush=True)
+                last = now
+            if any(prev and not cur for prev, cur in zip(start[:2], now[:2])):
+                raise RuntimeError("lost world access during movement")
+    if seen != set(sequences(world, 3)):
+        raise RuntimeError("incomplete traversal")
+    print(
+        "Played",
+        world,
+        len(seen),
+        "distinct overlapping input triples, one continuous run; not independent states",
+        flush=True,
+    )
 
 
 def observe(page, world):

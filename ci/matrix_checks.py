@@ -168,13 +168,23 @@ def exercise(page, world, click):
             raise RuntimeError("hover changed scene")
         emit(f"Hover sweep: 24 samples, seed {seed}")
 
-    from semantic_paths import target, motion
+    from semantic_paths import target, motion, progress
 
     seed = int(os.environ.get("SEMANTIC_SEED") or os.environ.get("SEED", "17"))
 
     def act(verb, destination):
         emit("Semantic action: " + verb)
+        initial = progress(page)
         step(*target(verb, "web"), destination)
+        observed = progress(page)
+        if initial != observed:
+            emit(
+                f"Observed profile transition: {initial} to {observed} (not unlock evidence)"
+            )
+        if any(
+            before and not after for before, after in zip(initial[:2], observed[:2])
+        ):
+            raise RuntimeError("world access regressed")
 
     if world == "car":
         explore("garage")
