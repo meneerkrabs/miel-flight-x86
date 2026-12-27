@@ -40,6 +40,14 @@ def batch(length, offset, size, depth):
     return max(0, offset - depth + 1), min(length, offset + size)
 
 
+def rotation(length, run_number):
+    """Start of a scheduled run: two batches further each time, never a short remainder mid-batch."""
+    chunks = -(-length // BATCH_STEPS)
+    # An odd stride visits every chunk when the count is not a multiple of it.
+    stride = 2 if chunks % 2 else 1
+    return run_number * stride % chunks * BATCH_STEPS
+
+
 def encode(world, plan):
     verbs = list(MOTION[world])
     return ",".join(f"{verbs.index(v)}:{ms}" for v, ms in plan)
@@ -300,7 +308,7 @@ def orchestrate(run=child, clock=time.monotonic):
     verbs = [v for v, _ in route]
     given = os.environ.get("SWEEP_OFFSET")
     # Without an explicit checkpoint, scheduled runs rotate through the route.
-    offset = int(given) if given else (int(os.environ.get("GITHUB_RUN_NUMBER") or 0) * 2 * BATCH_STEPS) % len(route)
+    offset = int(given) if given else rotation(len(route), int(os.environ.get("GITHUB_RUN_NUMBER") or 0))
     first, planned, played, batches, defect = offset, set(), set(), 0, None
     begin = clock()
     env = {"SEED": str(seed), "SWEEP_SEED": str(seed)}

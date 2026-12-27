@@ -36,6 +36,12 @@ class Routes(unittest.TestCase):
             offset = end
         self.assertEqual(seen, set(sequences("boat", 4)))
 
+    def test_rotation_starts_on_a_batch_boundary(self):
+        self.assertEqual({sr.rotation(628, n) for n in range(9)}, {0, 250, 500})
+        self.assertEqual(
+            {sr.rotation(3129, n) for n in range(40)}, set(range(0, 3129, sr.BATCH_STEPS))
+        )
+
     def test_bad_batch(self):
         for offset, size in ((-1, 10), (628, 10), (0, -1)):
             with self.assertRaises(ValueError):
