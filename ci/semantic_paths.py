@@ -168,26 +168,27 @@ def assess_paths(native, web, seed, emit):
     return ok
 
 
-def sweep(world, seed):
-    """Euler tour of length-two contexts: every possible triple exactly once."""
+def sweep(world, seed, depth=3):
+    """Euler tour: every ordered window of `depth` inputs exactly once."""
+    if depth == 1:
+        raise ValueError("out of budget")
     edges = {}
-    for x, y, z in sequences(world, 3):
-        edges.setdefault((x, y), []).append(z)
-    for pair, options in edges.items():
+    for window in sequences(world, depth):
+        edges.setdefault(window[:-1], []).append(window[-1])
+    for context, options in edges.items():
         options.sort(
-            key=lambda k: hashlib.sha256(f"{seed}:{pair}:{k}".encode()).digest()
+            key=lambda k: hashlib.sha256(f"{seed}:{context}:{k}".encode()).digest()
         )
-    stack = [("coast", "coast")]
+    stack = [("coast",) * (depth - 1)]
     order = []
     while stack:
-        x, y = stack[-1]
-        options = edges[x, y]
-        if options:
-            stack.append((y, options.pop()))
+        context = stack[-1]
+        if edges[context]:
+            stack.append(context[1:] + (edges[context].pop(),))
         else:
             order.append(stack.pop())
     order.reverse()
-    return list(order[0]) + [y for x, y in order[1:]]
+    return list(order[0]) + [context[-1] for context in order[1:]]
 
 
 def progress(page):

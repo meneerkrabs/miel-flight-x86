@@ -129,6 +129,9 @@ def diff():
 
         if not assess_paths(native, web, int(os.environ["SEMANTIC_SEED"]), emit):
             return 1
+    from sweep_reduce import door_sample
+
+    emit("Door sample " + json.dumps(door_sample(native, web), sort_keys=True))
     results = paired(native, web)
     for k, v in results.items():
         emit("Flight hangar colour-grid transition / " + k + ": " + v)
