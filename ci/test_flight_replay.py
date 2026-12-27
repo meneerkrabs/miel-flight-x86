@@ -372,6 +372,11 @@ class TestAlignedJudge(unittest.TestCase):
         bad["steps"][1]["regions"] = [[1, 1]]
         self.assertTrue(any("regions" in e for e in validate_recording(bad)))
 
+    def test_click_steps_with_regions_are_judged_on_the_regions(self):
+        step = {"id": "m", "input": {"type": "click", "x": 414, "y": 312}}
+        row = aligned_step_verdict(step, {"regions": [90, 0, 0]}, {"after": {"regions": [2, 0, 0]}})
+        self.assertEqual(row["status"], "AFWIJKING")
+
     def test_region_changes_counts_only(self):
         from flight_beta import region_changes
 

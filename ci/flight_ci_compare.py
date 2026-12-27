@@ -382,6 +382,8 @@ def aligned_step_verdict(step, web_row, native_row, native_previous=None, thresh
     Explicitly undecided when either build published no colour classes for the
     step or the native has no measurement before it; never guesses a view.
     """
+    if web_row.get("regions") or (native_row.get("after") or {}).get("regions"):
+        return region_verdict(web_row, native_row)
     if (step.get("input") or {}).get("type") == "drag":
         return drag_verdict(step, web_row, native_row, native_previous, threshold)
     web_before = (web_row.get("before") or {}).get("view")

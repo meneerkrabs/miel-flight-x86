@@ -1,13 +1,15 @@
 {
   "format": "miel-parity-replay/1",
   "name": "montage",
-  "description": "Parts and occlusion on the first shelf, which holds the same parts in both web saves (189 at (289,312), 11 at (414,312)). Follows hangar_tour and starts inside. Pick up and move one part, drop the second onto it, then drag from the overlap to see which part comes first. Drop targets may settle elsewhere; the region counts show that.",
+  "description": "Parts and occlusion on the first shelf, which holds the same parts in both web saves (189 at (289,312), 11 at (414,312)). Follows hangar_tour and starts inside. Pick up and move one part, drop the second onto it, then drag from the overlap to see which part comes first. Drop targets may settle elsewhere; the region counts show that. The last two steps try click-to-pick and click-to-drop at the same points.",
   "canvas": {"width": 640, "height": 480, "grid": [32, 24]},
   "steps": [
     {"id": "m_open_shelf", "input": {"type": "click", "x": 197, "y": 216}, "settle_ms": 2500},
     {"id": "m_move_part_a", "input": {"type": "drag", "from": [414, 312], "to": [180, 312], "steps": 16}, "settle_ms": 3500, "regions": [[414, 312], [180, 312], [120, 100]]},
     {"id": "m_stack_part_b", "input": {"type": "drag", "from": [289, 312], "to": [180, 312], "steps": 16}, "settle_ms": 3500, "regions": [[289, 312], [180, 312], [120, 100]]},
     {"id": "m_pick_overlap", "input": {"type": "drag", "from": [180, 312], "to": [414, 312], "steps": 16}, "settle_ms": 3500, "regions": [[180, 312], [414, 312], [120, 100]]},
+    {"id": "m_click_pick", "input": {"type": "click", "x": 414, "y": 312}, "settle_ms": 3000, "regions": [[414, 312], [180, 312], [120, 100]]},
+    {"id": "m_click_drop", "input": {"type": "click", "x": 180, "y": 312}, "settle_ms": 3500, "regions": [[414, 312], [180, 312], [120, 100]]},
     {"id": "m_leave_shelf", "input": {"type": "click", "x": 53, "y": 273}, "settle_ms": 2500}
   ]
 }
