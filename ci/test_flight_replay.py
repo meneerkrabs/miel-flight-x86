@@ -366,7 +366,7 @@ class TestAlignedJudge(unittest.TestCase):
     def test_montage_recording_is_shelf_drags_between_known_parts(self):
         doc = load_recording(REPLAY / "montage.json")
         drags = [s for s in steps_of(doc) if s["input"]["type"] == "drag"]
-        self.assertEqual(len(drags), 3)
+        self.assertEqual(len(drags), 4)
         self.assertTrue(all(len(s["regions"]) == 3 for s in drags))
         bad = copy.deepcopy(doc)
         bad["steps"][1]["regions"] = [[1, 1]]
