@@ -3,6 +3,11 @@ name: Native Flight Windows extraction readiness
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      semantic_seed:
+        required: false
+        type: string
+        default: ''
     outputs:
       metrics:
         description: Aggregate counts from the native probe
@@ -24,6 +29,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+      - name: Compile paired semantic input for the Windows adapter
+        if: inputs.semantic_seed != ''
+        env:
+          SEMANTIC_SEED: ${{ inputs.semantic_seed }}
+        run: python -B ci/semantic_paths.py native
       - name: Probe private game extraction without an artifact
         id: native
         shell: pwsh

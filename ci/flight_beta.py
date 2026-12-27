@@ -630,6 +630,9 @@ def run():
                     hangar(page)
                     if os.getenv("REQUIRE_FIXTURE") == "airborne":
                         flight(page)
+                        if os.getenv('SEMANTIC_SEED'):
+                            from semantic_paths import motion
+                            motion(page,'plane',int(os.environ['SEMANTIC_SEED']))
             browser.close()
             return int(bool(diff))
     except Exception as error:
