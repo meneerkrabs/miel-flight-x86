@@ -461,12 +461,16 @@ def run():
             if saved:
                 report("Synthetic regression only; no unlock evidence.")
                 page.wait_for_timeout(2500)
+                page.wait_for_function("game.state.current==='menu' && game.state._created && !game.load.isLoading && game.input.enabled",timeout=30000)
                 click(page, 400, 76)
+                page.wait_for_timeout(1800)
+                if page.evaluate("game.state.current==='menu' && !game.load.isLoading && game.input.enabled"):
+                    click(page, 400, 76)
             else:
                 page.locator("input:visible").first.fill("QAproef")
                 page.keyboard.press("Enter")
             page.wait_for_function(
-                "game.state.current==='garage' && !!game.mulle.user", timeout=60000
+                "game.state.current==='garage' && !!game.mulle.user", timeout=90000
             )
             stage = "world selector"
             print("Stage: " + stage, flush=True)

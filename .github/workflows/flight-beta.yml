@@ -1,7 +1,6 @@
 name: Flight beta comparison
 on:
   workflow_dispatch:
-  workflow_call:
   push:
     branches: [master, ci/native-evidence]
     paths: ['ci/**', '.github/workflows/flight-beta.yml', 'content/miel_vliegt/**']
