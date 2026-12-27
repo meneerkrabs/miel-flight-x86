@@ -368,6 +368,11 @@ class TestAlignedJudge(unittest.TestCase):
         drags = [s for s in steps_of(doc) if s["input"]["type"] == "drag"]
         self.assertEqual(len(drags), 4)
         self.assertTrue(all(len(s["regions"]) == 3 for s in drags))
+        self.assertEqual(steps_of(doc)[-2]["input"], {"type": "drag", "from": [179, 390], "to": [179, 350], "steps": 8})
+        self.assertEqual(steps_of(doc)[-1]["scan"], {"x": [93, 130, 179, 254, 300, 325, 359, 377], "y": [390, 410, 430], "dy": -40})
+        bad_scan = copy.deepcopy(doc)
+        bad_scan["steps"][-1]["scan"] = {"x": [700], "y": [390], "dy": 0}
+        self.assertEqual(sum("scan" in e for e in validate_recording(bad_scan)), 2)
         bad = copy.deepcopy(doc)
         bad["steps"][1]["regions"] = [[1, 1]]
         self.assertTrue(any("regions" in e for e in validate_recording(bad)))

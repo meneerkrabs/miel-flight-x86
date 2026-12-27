@@ -102,6 +102,23 @@ def validate_input(step_input, errors, where):
             errors.append("%s: drag.steps moet een geheel getal in [1, 120] zijn" % where)
 
 
+def _scan(value, errors, where):
+    """Native-only discovery grid: short drags from every (x, y) with a vertical offset dy."""
+    ok = isinstance(value, dict) and set(value) == {"x", "y", "dy"}
+    if not ok:
+        errors.append("%s: scan moet {x, y, dy} zijn" % where)
+        return False
+    for key in ("x", "y"):
+        values = value[key]
+        if not isinstance(values, list) or not 1 <= len(values) <= 12 or not all(_in(v, 0, CANVAS["height"] - 1) for v in values):
+            errors.append("%s: scan.%s moet 1-12 gehele getallen in het vlak zijn" % (where, key))
+            ok = False
+    if not _in(value["dy"], -200, 200) or value["dy"] == 0:
+        errors.append("%s: scan.dy moet een geheel getal in [-200, 200], niet 0" % where)
+        ok = False
+    return ok
+
+
 def _align(value, phase, errors, where):
     """Per-build clicks that restore the shared view after a shared step."""
     if phase != "steps" or not isinstance(value, dict) or not value or set(value) - set(BUILDS):
@@ -182,6 +199,8 @@ def validate_recording(doc):
                     else:
                         for point in points:
                             _point(point, errors, spot + ".regions")
+                if "scan" in step and (phase != "steps" or not _scan(step["scan"], errors, spot)):
+                    pass
                 if "align" in step:
                     _align(step["align"], phase, errors, spot)
                 if "label" in step and not (isinstance(step["label"], str) and ID.match(step["label"])):
