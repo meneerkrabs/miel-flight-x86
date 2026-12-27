@@ -2,7 +2,7 @@ name: Public regression and coverage
 on:
   pull_request:
   push:
-    branches: [master, ci/public-matrix]
+    branches: [master]
   workflow_dispatch:
 permissions:
   contents: read
