@@ -20,7 +20,7 @@ POINTS = {
     "visit_scrapyard": (521, 89),
     "return_to_garage": (32, 214),
     "open_designs": (136, 355),
-    "exit_designs": (77, 252),
+    "exit_designs": (612, 437),
     "go_quay": (290, 301),
     "launch_boat": (493, 355),
 }
